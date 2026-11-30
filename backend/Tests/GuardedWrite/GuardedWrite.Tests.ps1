@@ -419,6 +419,118 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Enable-TransportRule' -Parameters @{ Identity = 'Rule1' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Disable-TransportRule' -Parameters @{ Identity = 'Rule1' }).Allowed | Should -BeTrue
     }
+
+    It 'accepts Set-MalwareFilterPolicy with allowed parameters' {
+        $Valid = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{
+            Identity                                   = 'Default'
+            EnableInternalSenderAdminNotifications     = $true
+            InternalSenderAdminAddress                 = 'admin@contoso.com'
+            EnableExternalSenderAdminNotifications     = $true
+            ExternalSenderAdminAddress                 = 'security@contoso.com'
+        }
+        $Valid.Allowed | Should -BeTrue
+        $Valid.Parameters.Identity | Should -Be 'Default'
+        $Valid.Parameters.EnableInternalSenderAdminNotifications | Should -Be $true
+        $Valid.Parameters.InternalSenderAdminAddress | Should -Be 'admin@contoso.com'
+        $Valid.Parameters.EnableExternalSenderAdminNotifications | Should -Be $true
+        $Valid.Parameters.ExternalSenderAdminAddress | Should -Be 'security@contoso.com'
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = $false }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = 'admin@example.com' }).Allowed | Should -BeTrue
+    }
+
+    It 'rejects Set-MalwareFilterPolicy with forbidden parameters' {
+        $FileTypes = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; FileTypes = @('exe', 'bat'); EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }
+        $FileTypes.Allowed | Should -BeFalse
+        $FileTypes.Reason | Should -Match 'not allowed'
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableFileFilter = $true }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; FileTypeAction = 'Reject' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; QuarantineTag = 'AdminOnlyAccessPolicy' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; ZapEnabled = $true }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; CustomNotifications = $true }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderNotifications = $true }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; RecommendedPolicyType = 'Standard' }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy with missing required parameters' {
+        $NoIdentity = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }
+        $NoIdentity.Allowed | Should -BeFalse
+        $NoIdentity.Reason | Should -Match 'requires Identity'
+        $OnlyIdentity = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default' }
+        $OnlyIdentity.Allowed | Should -BeFalse
+        $OnlyIdentity.Reason | Should -Match 'at least one parameter besides Identity'
+    }
+
+    It 'rejects Set-MalwareFilterPolicy when Enable*Notifications is true without matching address' {
+        $NoInternal = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = $true }
+        $NoInternal.Allowed | Should -BeFalse
+        $NoInternal.Reason | Should -Match 'InternalSenderAdminAddress is required'
+        $NoExternal = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableExternalSenderAdminNotifications = $true }
+        $NoExternal.Allowed | Should -BeFalse
+        $NoExternal.Reason | Should -Match 'ExternalSenderAdminAddress is required'
+    }
+
+    It 'rejects Set-MalwareFilterPolicy with invalid boolean values' {
+        $InvalidInternal = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = 'yes' }
+        $InvalidInternal.Allowed | Should -BeFalse
+        $InvalidInternal.Reason | Should -Match 'boolean'
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableExternalSenderAdminNotifications = 'invalid' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = @($true) }).Allowed | Should -BeFalse
+    }
+
+    It 'coerces Set-MalwareFilterPolicy Enable*Notifications to boolean' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = 'true'; InternalSenderAdminAddress = 'admin@contoso.com' }).Parameters.EnableInternalSenderAdminNotifications | Should -Be $true
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = '1'; InternalSenderAdminAddress = 'admin@contoso.com' }).Parameters.EnableInternalSenderAdminNotifications | Should -Be $true
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = 'false' }).Parameters.EnableInternalSenderAdminNotifications | Should -Be $false
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; EnableInternalSenderAdminNotifications = '0' }).Parameters.EnableInternalSenderAdminNotifications | Should -Be $false
+    }
+
+    It 'rejects Set-MalwareFilterPolicy with invalid SMTP addresses' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = 'notanemail' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = 'bad@' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = '@bad.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; ExternalSenderAdminAddress = '..@example.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; ExternalSenderAdminAddress = 'user@localhost' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = @('admin@contoso.com') }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy addresses with wildcards and tokens' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = '*@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = 'admin*@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = '%admin%@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; ExternalSenderAdminAddress = '%token%' }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy addresses with control characters' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = "admin@contoso.com`n" }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = "admin@contoso.com`r" }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; InternalSenderAdminAddress = "admin@contoso.com`0" }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; ExternalSenderAdminAddress = '  admin@contoso.com  ' }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy Identity with wildcards and tokens' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default*'; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = '*'; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = '%policy%'; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy Identity with control characters' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = "Default`n"; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = "Default`0"; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = '  Default  '; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = ''; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = ('a' * 257); EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-MalwareFilterPolicy parameter names with Unicode tricks' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; "EnableInternalSenderAdminNotifi`u{200B}cations" = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; 'Ｉdentity' = 'Default'; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ Identity = 'Default'; '1EnableInternalSenderAdminNotifications' = $true; InternalSenderAdminAddress = 'admin@contoso.com' }).Allowed | Should -BeFalse
+    }
+
+    It 'accepts case-insensitive parameter names for Set-MalwareFilterPolicy' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ identity = 'Default'; enableinternalsenderadminnotifications = $true; internalsenderadminaddress = 'admin@contoso.com' }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-MalwareFilterPolicy' -Parameters @{ IDENTITY = 'Default'; ENABLEEXTERNALSENDERADMINNOTIFICATIONS = $false }).Allowed | Should -BeTrue
+    }
 }
 
 Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
@@ -475,6 +587,25 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                     }
                 }
                 return $Hit
+            }
+            if ($cmdlet -eq 'Get-MalwareFilterPolicy') {
+                return [pscustomobject]@{
+                    Identity                                   = 'Default'
+                    EnableInternalSenderAdminNotifications     = $false
+                    InternalSenderAdminAddress                 = $null
+                    EnableExternalSenderAdminNotifications     = $false
+                    ExternalSenderAdminAddress                 = $null
+                }
+            }
+            if ($cmdlet -eq 'Set-MalwareFilterPolicy') {
+                $Result = [pscustomobject]@{
+                    Identity                                   = $cmdParams.Identity
+                    EnableInternalSenderAdminNotifications     = if ($cmdParams.ContainsKey('EnableInternalSenderAdminNotifications')) { $cmdParams.EnableInternalSenderAdminNotifications } else { $false }
+                    InternalSenderAdminAddress                 = if ($cmdParams.ContainsKey('InternalSenderAdminAddress')) { $cmdParams.InternalSenderAdminAddress } else { $null }
+                    EnableExternalSenderAdminNotifications     = if ($cmdParams.ContainsKey('EnableExternalSenderAdminNotifications')) { $cmdParams.EnableExternalSenderAdminNotifications } else { $false }
+                    ExternalSenderAdminAddress                 = if ($cmdParams.ContainsKey('ExternalSenderAdminAddress')) { $cmdParams.ExternalSenderAdminAddress } else { $null }
+                }
+                return $Result
             }
         }
         . (Join-Path $RepoRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Email-Exchange/Administration/Invoke-ExecExoAllowlistedCmdlet.ps1')
@@ -631,6 +762,80 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         } -TriggerMetadata $null
         $Response.StatusCode | Should -Be 200
         $Response.Body.After | Should -Not -BeNullOrEmpty
+    }
+
+    It 'calls only Get-MalwareFilterPolicy on dryRun and never Set-MalwareFilterPolicy' {
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '3282878'
+                dryRun       = $true
+                Cmdlet       = 'Set-MalwareFilterPolicy'
+                Parameters   = @{
+                    Identity                               = 'Default'
+                    EnableInternalSenderAdminNotifications = $true
+                    InternalSenderAdminAddress             = 'admin@contoso.com'
+                }
+            }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Status | Should -Be 'DryRun'
+        $Response.Body.Before | Should -Not -BeNullOrEmpty
+        $Response.Body.After | Should -BeNullOrEmpty
+        @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Be @('Get-MalwareFilterPolicy')
+    }
+
+    It 'calls Get-MalwareFilterPolicy then Set-MalwareFilterPolicy when dryRun is false' {
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '3282878'
+                dryRun       = $false
+                Cmdlet       = 'Set-MalwareFilterPolicy'
+                Parameters   = @{
+                    Identity                                   = 'Default'
+                    EnableInternalSenderAdminNotifications     = $true
+                    InternalSenderAdminAddress                 = 'admin@contoso.com'
+                    EnableExternalSenderAdminNotifications     = $true
+                    ExternalSenderAdminAddress                 = 'security@contoso.com'
+                }
+            }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Status | Should -Be 'Success'
+        @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Be @('Get-MalwareFilterPolicy', 'Set-MalwareFilterPolicy')
+        $script:ExoCalls[1].Params.Identity | Should -Be 'Default'
+        $script:ExoCalls[1].Params.EnableInternalSenderAdminNotifications | Should -Be $true
+        $script:ExoCalls[1].Params.InternalSenderAdminAddress | Should -Be 'admin@contoso.com'
+        $script:ExoCalls[1].Params.EnableExternalSenderAdminNotifications | Should -Be $true
+        $script:ExoCalls[1].Params.ExternalSenderAdminAddress | Should -Be 'security@contoso.com'
+    }
+
+    It 'rejects Set-MalwareFilterPolicy with forbidden FileTypes parameter' {
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '3282878'
+                dryRun       = $true
+                Cmdlet       = 'Set-MalwareFilterPolicy'
+                Parameters   = @{
+                    Identity                               = 'Default'
+                    FileTypes                              = @('exe', 'bat')
+                    EnableInternalSenderAdminNotifications = $true
+                    InternalSenderAdminAddress             = 'admin@contoso.com'
+                }
+            }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Status | Should -Be 'Failed'
+        $Response.Body.Results | Should -Match 'not allowed'
+        @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Be @()
     }
 
     It 'refuses Disable-Mailbox on dryRun when mailbox has no archive' {

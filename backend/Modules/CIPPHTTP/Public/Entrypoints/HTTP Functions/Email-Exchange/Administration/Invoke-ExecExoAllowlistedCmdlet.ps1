@@ -19,6 +19,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Disable-Mailbox: Identity, Archive (must be true), and Confirm (must be false). Only archive disable is allowed; full mailbox disable is rejected.
         Set-TransportRule: Identity plus Mode (Audit|AuditAndNotify|Enforce) and/or Priority (integer >= 0). Also requires Exchange.TransportRule.ReadWrite; dryRun defaults to true for transport-rule cmdlets.
         Enable-TransportRule / Disable-TransportRule: Identity only; same TransportRule role and dryRun default.
+        Set-MalwareFilterPolicy: Identity (1-256 characters, no wildcards, no control chars, no %tokens%), EnableInternalSenderAdminNotifications (boolean), InternalSenderAdminAddress (SMTP address), EnableExternalSenderAdminNotifications (boolean), ExternalSenderAdminAddress (SMTP address). Requires at least one parameter besides Identity. If an Enable*Notifications is true, the matching *AdminAddress is required. Rejects all other parameters (FileTypes, EnableFileFilter, FileTypeAction, QuarantineTag, ZapEnabled, etc.).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
