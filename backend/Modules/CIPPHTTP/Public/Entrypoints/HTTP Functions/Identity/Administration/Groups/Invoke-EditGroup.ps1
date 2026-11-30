@@ -20,8 +20,9 @@ function Invoke-EditGroup {
     $GroupId = $UserObj.groupId.value ?? $UserObj.groupId
 
     # Validate GroupId is a GUID to prevent URL injection
-    $ValidGroupId = $null
-    if (-not [guid]::TryParseExact($GroupId, 'D', [ref]$ValidGroupId)) {
+    try {
+        $ValidGroupId = [guid]::Parse($GroupId)
+    } catch {
         $Results.Add("Error - Invalid group identifier: $GroupId must be a valid GUID")
         Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Invalid group identifier: $GroupId" -Sev 'Error'
         return ([HttpResponseContext]@{
@@ -115,8 +116,9 @@ function Invoke-EditGroup {
                 }
 
                 # Validate MemberID is a GUID
-                $ValidMemberId = $null
-                if (-not [guid]::TryParseExact($MemberID, 'D', [ref]$ValidMemberId)) {
+                try {
+                    $ValidMemberId = [guid]::Parse($MemberID)
+                } catch {
                     $Results.Add("Error - Invalid member identifier for $Member`: must be a valid GUID")
                     Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid member identifier for $Member" -Sev 'Error'
                     continue
@@ -185,8 +187,9 @@ function Invoke-EditGroup {
                     }
 
                     # Validate DeviceID is a GUID
-                    $ValidDeviceId = $null
-                    if (-not [guid]::TryParseExact($DeviceID, 'D', [ref]$ValidDeviceId)) {
+                    try {
+                        $ValidDeviceId = [guid]::Parse($DeviceID)
+                    } catch {
                         $Results.Add("Error - Invalid device identifier for $DeviceLabel`: must be a valid GUID")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid device identifier for $DeviceLabel" -Sev 'Error'
                         continue
@@ -498,8 +501,9 @@ function Invoke-EditGroup {
                     $MemberId = ($OriginalRequest.body.'@odata.id' -split '/')[-1]
 
                     # Validate MemberId is a GUID before using in URL
-                    $ValidMemberId = $null
-                    if (-not [guid]::TryParseExact($MemberId, 'D', [ref]$ValidMemberId)) {
+                    try {
+                        $ValidMemberId = [guid]::Parse($MemberId)
+                    } catch {
                         $Message = "$($GraphLog.message) - API accepted the request but could not verify membership (invalid member ID format)"
                         $Results.Add("Warning - $Message")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
@@ -557,7 +561,7 @@ function Invoke-EditGroup {
                     } else {
                         # Member not found after all retries
                         $MemberName = ($GraphLog.message -split ' to ')[0] -replace '^Added (member |device )', ''
-                        $Message = "Member $MemberName: API accepted the request but the member was not found on read-back after $MaxAttempts attempts"
+                        $Message = "Member ${MemberName}: API accepted the request but the member was not found on read-back after $MaxAttempts attempts"
                         $Results.Add("Error - $Message")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
                     }

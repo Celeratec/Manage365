@@ -60,7 +60,7 @@ BeforeAll {
             tenantFilter = 'contoso.com'
             groupName    = 'All Office'
             groupId      = [pscustomobject]@{
-                value       = 'group-guid'
+                value       = '12345678-1234-1234-1234-123456789012'
                 label       = 'All Office'
                 addedFields = [pscustomobject]@{ groupType = $GroupType }
             }
@@ -111,12 +111,12 @@ Describe 'Invoke-EditGroup - membership' {
         Mock -CommandName New-GraphGetRequest -MockWith {
             param($uri, $tenantid, $AsApp)
             if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
             } elseif ($uri -like '*/members/*/$ref') {
                 # Verification succeeds by default
                 [pscustomobject]@{ '@odata.id' = 'verified' }
             } else {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
             }
         }
         Mock -CommandName New-GraphBulkRequest -MockWith { @() }
@@ -155,7 +155,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'POST' -and
-                $Requests[0].url -eq 'groups/group-guid/members/$ref' -and
+                $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/$ref' -and
                 $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
             }
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
@@ -173,7 +173,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             Should -Invoke New-ExoBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $cmdletArray[0].CmdletInput.CmdletName -eq 'Add-DistributionGroupMember' -and
-                $cmdletArray[0].CmdletInput.Parameters.Identity -eq 'group-guid' -and
+                $cmdletArray[0].CmdletInput.Parameters.Identity -eq '12345678-1234-1234-1234-123456789012' -and
                 $cmdletArray[0].CmdletInput.Parameters.Member -eq 'sseck@contoso.com' -and
                 $cmdletArray[0].CmdletInput.Parameters.BypassSecurityGroupManagerCheck -eq $true
             }
@@ -212,7 +212,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
                 } elseif ($uri -like '*/members/user-guid/*ref') {
                     # Verification succeeds
                     [pscustomobject]@{ '@odata.id' = 'user-guid' }
@@ -277,7 +277,7 @@ Describe 'Invoke-EditGroup - membership' {
             # but didn't actually add members to Team-backed Unified groups.
             Mock -CommandName New-GraphGetRequest -MockWith {
                 [pscustomobject]@{
-                    id             = 'group-guid'
+                    id             = '12345678-1234-1234-1234-123456789012'
                     displayName    = 'Project Team'
                     groupTypes     = @('Unified')
                     mailEnabled    = $true
@@ -292,7 +292,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'POST' -and
-                $Requests[0].url -eq 'groups/group-guid/members/$ref' -and
+                $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/$ref' -and
                 $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
             }
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
@@ -304,7 +304,7 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
                     [pscustomobject]@{
-                        id             = 'group-guid'
+                        id             = '12345678-1234-1234-1234-123456789012'
                         displayName    = 'Private Team'
                         groupTypes     = @('Unified')
                         mailEnabled    = $true
@@ -342,7 +342,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } else {
                     throw 'Not Found'
                 }
@@ -365,7 +365,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } else {
                     throw 'Not Found'
                 }
@@ -391,9 +391,9 @@ Describe 'Invoke-EditGroup - membership' {
             # This reproduces the exact scenario from Freshdesk #3281229.
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
-                if ($uri -like '*/groups/group-guid' -and $uri -notlike '*/members*') {
+                if ($uri -like '*/groups/12345678-1234-1234-1234-123456789012' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{
-                        id             = 'group-guid'
+                        id             = '12345678-1234-1234-1234-123456789012'
                         displayName    = 'Private Team'
                         groupTypes     = @('Unified')
                         mailEnabled    = $true
@@ -427,9 +427,9 @@ Describe 'Invoke-EditGroup - membership' {
             $VerifyAttempt = 0
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
-                if ($uri -like '*/groups/group-guid' -and $uri -notlike '*/members*') {
+                if ($uri -like '*/groups/12345678-1234-1234-1234-123456789012' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{
-                        id             = 'group-guid'
+                        id             = '12345678-1234-1234-1234-123456789012'
                         displayName    = 'Test Group'
                         groupTypes     = @('Unified')
                         mailEnabled    = $true
@@ -470,7 +470,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/users/*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/users/*') {
                     throw 'Graph API unavailable'
                 } else {
@@ -491,7 +491,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter=id eq*') {
                     # Verify the exact URL format
                     $uri | Should -BeLike '*$filter=id eq*'
@@ -514,6 +514,31 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Contain 'Success - Added member user@contoso.com to All Office group'
         }
 
+        It 'sends ConsistencyLevel eventual header with ComplexFilter for advanced query' {
+            $script:ComplexFilterUsed = $false
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp, $ComplexFilter)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/members?*filter*') {
+                    $script:ComplexFilterUsed = $ComplexFilter
+                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $script:ComplexFilterUsed | Should -Be $true
+        }
+
         It 'retries verification exactly 3 times and sleeps between attempts' {
             $script:VerifyAttempts = 0
             $script:SleepCalls = 0
@@ -521,7 +546,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter*') {
                     $script:VerifyAttempts++
                     [pscustomobject]@{ value = @() }  # Never found
@@ -546,7 +571,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter=id eq ''user-1''*') {
                     [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-1' }) }
                 } elseif ($uri -like '*/members?*filter=id eq ''user-2''*') {
@@ -583,7 +608,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter*') {
                     throw 'Response status code does not indicate success: 503 (Service Unavailable)'
                 } else {
@@ -608,7 +633,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -639,7 +664,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter*') {
                     $script:VerifyCalled = $true
                     [pscustomobject]@{ value = @() }
@@ -665,7 +690,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter*') {
                     $script:VerifyCalled = $true
                     [pscustomobject]@{ value = @() }
@@ -692,7 +717,7 @@ Describe 'Invoke-EditGroup - membership' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
-                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members?*filter*') {
                     [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
                 } else {
@@ -722,7 +747,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'DELETE' -and
-                $Requests[0].url -eq 'groups/group-guid/members/user-guid/$ref'
+                $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/user-guid/$ref'
             }
         }
 
@@ -855,7 +880,7 @@ Describe 'Invoke-EditGroup - membership' {
         BeforeEach {
             # Only the group lookup returns flags; the member lookup keeps its own shape.
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office'; groupTypes = @(); mailEnabled = $true; securityEnabled = $false }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office'; groupTypes = @(); mailEnabled = $true; securityEnabled = $false }
             } -ParameterFilter { $uri -like '*/groups/*' }
         }
 
@@ -886,13 +911,13 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'routes a mail-enabled security group to Exchange when the form carried no type' {
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'SG-LIC-M365'; groupTypes = @(); mailEnabled = $true; securityEnabled = $true }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'SG-LIC-M365'; groupTypes = @(); mailEnabled = $true; securityEnabled = $true }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = [pscustomobject]@{
                 Body    = [pscustomobject]@{
                     tenantFilter = 'contoso.com'
                     groupName    = 'SG-LIC-M365'
-                    groupId      = 'group-guid'
+                    groupId      = '12345678-1234-1234-1234-123456789012'
                     AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
                 }
                 Headers = @{}
@@ -908,7 +933,7 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'keeps a Microsoft 365 group on Graph even though it is mail-enabled' {
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'IEQ - ALL'; groupTypes = @('Unified'); mailEnabled = $true; securityEnabled = $false }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'IEQ - ALL'; groupTypes = @('Unified'); mailEnabled = $true; securityEnabled = $false }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
                 AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
@@ -922,7 +947,7 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'keeps a plain security group on Graph when the form mislabelled it as a list' {
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
                 AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
@@ -938,7 +963,7 @@ Describe 'Invoke-EditGroup - membership' {
             # The refusal is correct for a real Exchange group and wrong for a security group,
             # so it has to follow the resolved type rather than the posted one.
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{ id = 'group-guid'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
+                [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
                 AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = 'device-guid' })
@@ -971,7 +996,7 @@ Describe 'Invoke-EditGroup - membership' {
                 Body    = [pscustomobject]@{
                     tenantFilter = 'contoso.com'
                     groupName    = 'All Office'
-                    groupId      = 'group-guid'
+                    groupId      = '12345678-1234-1234-1234-123456789012'
                     groupType    = 'Distribution List'
                     AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
                 }
