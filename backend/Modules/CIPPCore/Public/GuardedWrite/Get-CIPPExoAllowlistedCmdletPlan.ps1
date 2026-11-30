@@ -359,9 +359,6 @@ function Get-CIPPExoAllowlistedCmdletPlan {
             return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a scalar string.' }
         }
         $IdRaw = [string]$Id
-        if ($IdRaw -match '[\x00-\x1F\x7F]') {
-            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must not contain control characters.' }
-        }
         $IdStr = $IdRaw.Trim()
         if ($IdRaw -ne $IdStr) {
             return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must not have leading or trailing whitespace.' }
@@ -369,8 +366,8 @@ function Get-CIPPExoAllowlistedCmdletPlan {
         if ($IdStr.Length -eq 0 -or $IdStr.Length -gt 256) {
             return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be 1 to 256 characters.' }
         }
-        if ($IdStr -match '\*' -or $IdStr -match '%.*%') {
-            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must not contain wildcards or variable tokens.' }
+        if ($IdStr -cnotmatch '\A[A-Za-z0-9 ._()-]{1,256}\z') {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must contain only ASCII letters, digits, space, dot, underscore, parentheses, and hyphen.' }
         }
         $Incoming.Identity = $IdStr
         if ($Incoming.ContainsKey('EnableInternalSenderAdminNotifications')) {

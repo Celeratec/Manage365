@@ -204,6 +204,12 @@ function Invoke-ExecExoAllowlistedCmdlet {
             } catch {
                 $After = $null
             }
+        } elseif ($Cmdlet -eq 'Set-MalwareFilterPolicy' -and $Plan.Parameters.ContainsKey('Identity')) {
+            try {
+                $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-MalwareFilterPolicy' -cmdParams @{ Identity = $Plan.Parameters.Identity } -useSystemMailbox $true
+            } catch {
+                $After = $null
+            }
         }
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."
         Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Gate.Tenant -message $Summary -Sev 'Info'
