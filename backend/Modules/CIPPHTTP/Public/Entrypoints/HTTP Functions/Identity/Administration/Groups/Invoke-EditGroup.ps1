@@ -121,13 +121,13 @@ function Invoke-EditGroup {
                 } else {
                     $MemberIDs = $MemberODataBindString -f $MemberID
                     $AddMemberBody = @{
-                        'members@odata.bind' = @($MemberIDs)
+                        '@odata.id' = $MemberIDs
                     }
 
                     $BulkRequests.Add(@{
                             id      = "addMember-$Member"
-                            method  = 'PATCH'
-                            url     = "groups/$($GroupId)"
+                            method  = 'POST'
+                            url     = "groups/$($GroupId)/members/`$ref"
                             body    = $AddMemberBody
                             headers = @{
                                 'Content-Type' = 'application/json'
@@ -162,12 +162,12 @@ function Invoke-EditGroup {
                     }
 
                     $AddDeviceBody = @{
-                        'members@odata.bind' = @($MemberODataBindString -f $DeviceID)
+                        '@odata.id' = ($MemberODataBindString -f $DeviceID)
                     }
                     $BulkRequests.Add(@{
                             id      = "addDevice-$DeviceID"
-                            method  = 'PATCH'
-                            url     = "groups/$($GroupId)"
+                            method  = 'POST'
+                            url     = "groups/$($GroupId)/members/`$ref"
                             body    = $AddDeviceBody
                             headers = @{
                                 'Content-Type' = 'application/json'

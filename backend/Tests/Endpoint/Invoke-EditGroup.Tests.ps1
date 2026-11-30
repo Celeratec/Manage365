@@ -134,7 +134,7 @@ Describe 'Invoke-EditGroup - membership' {
     }
 
     Context 'Adding members' {
-        It 'PATCHes the member binding for a security group' {
+        It 'POSTs to /members/$ref with @odata.id for a security group' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
             }
@@ -142,9 +142,9 @@ Describe 'Invoke-EditGroup - membership' {
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].method -eq 'PATCH' -and
-                $Requests[0].url -eq 'groups/group-guid' -and
-                $Requests[0].body.'members@odata.bind' -contains 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
+                $Requests[0].method -eq 'POST' -and
+                $Requests[0].url -eq 'groups/group-guid/members/$ref' -and
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
             }
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
         }
@@ -189,7 +189,7 @@ Describe 'Invoke-EditGroup - membership' {
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'members@odata.bind' -contains 'https://graph.microsoft.com/v1.0/directoryObjects/resolved-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/resolved-guid'
             }
         }
 
@@ -248,6 +248,64 @@ Describe 'Invoke-EditGroup - membership' {
 
             $Response.Body.Results | Should -Contain 'Error - Cannot Update a mail-enabled security groups and or distribution list.'
         }
+
+        It 'uses POST to /members/$ref for Microsoft 365 Unified groups' {
+            # Bug fix for Freshdesk #3281229: PATCH with members@odata.bind reported success
+            # but didn't actually add members to Team-backed Unified groups.
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                [pscustomobject]@{
+                    id             = 'group-guid'
+                    displayName    = 'Project Team'
+                    groupTypes     = @('Unified')
+                    mailEnabled    = $true
+                    securityEnabled = $false
+                }
+            } -ParameterFilter { $uri -like '*/groups/*' }
+            $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+            }
+
+            $null = Invoke-EditGroup -Request $Request
+
+            Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
+                $Requests[0].method -eq 'POST' -and
+                $Requests[0].url -eq 'groups/group-guid/members/$ref' -and
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
+            }
+            Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
+        }
+
+        It 'reports error when POST to /members/$ref fails for Team-backed group' {
+            # Verifies that actual failures are not masked as success.
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                [pscustomobject]@{
+                    id             = 'group-guid'
+                    displayName    = 'Private Team'
+                    groupTypes     = @('Unified')
+                    mailEnabled    = $true
+                    securityEnabled = $false
+                }
+            } -ParameterFilter { $uri -like '*/groups/*' }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{
+                        id     = 'addMember-newuser@contoso.com'
+                        status = 403
+                        body   = [pscustomobject]@{
+                            error = [pscustomobject]@{
+                                code    = 'Forbidden'
+                                message = 'Insufficient privileges to complete the operation.'
+                            }
+                        }
+                    })
+            }
+            $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Insufficient privileges to complete the operation.'
+        }
     }
 
     Context 'Removing members' {
@@ -287,7 +345,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests.Count -eq 2 -and
-                $Requests.method -contains 'PATCH' -and
+                $Requests.method -contains 'POST' -and
                 $Requests.method -contains 'DELETE'
             }
         }
@@ -316,7 +374,7 @@ Describe 'Invoke-EditGroup - membership' {
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'members@odata.bind' -contains 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
             }
         }
     }
@@ -455,7 +513,7 @@ Describe 'Invoke-EditGroup - membership' {
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
-            Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter { $Requests[0].method -eq 'PATCH' }
+            Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter { $Requests[0].method -eq 'POST' }
         }
 
         It 'keeps a plain security group on Graph when the form mislabelled it as a list' {
@@ -486,7 +544,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             $Response.Body.Results | Should -Not -Contain 'Error - Devices cannot be added to a Distribution List group'
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'members@odata.bind' -contains 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
             }
         }
 
