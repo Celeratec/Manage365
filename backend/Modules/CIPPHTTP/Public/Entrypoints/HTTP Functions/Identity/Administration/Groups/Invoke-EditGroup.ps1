@@ -18,6 +18,18 @@ function Invoke-EditGroup {
     # groupName is used in the Add to Group user action, displayName is used in the Edit Group page
     $GroupName = $UserObj.groupName ?? $UserObj.displayName ?? $UserObj.groupId.addedFields.groupName
     $GroupId = $UserObj.groupId.value ?? $UserObj.groupId
+
+    # Validate GroupId is a GUID to prevent URL injection
+    $ValidGroupId = $null
+    if (-not [guid]::TryParseExact($GroupId, 'D', [ref]$ValidGroupId)) {
+        $Results.Add("Error - Invalid group identifier: $GroupId must be a valid GUID")
+        Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Invalid group identifier: $GroupId" -Sev 'Error'
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{'Results' = @($Results) }
+            })
+    }
+
     $OrgGroup = New-GraphGetRequest -uri "https://graph.microsoft.com/beta/groups/$($GroupId)" -tenantid $UserObj.tenantFilter
 
     # The type above is whatever the form posted, and it decides every Exchange-vs-Graph branch
@@ -102,6 +114,14 @@ function Invoke-EditGroup {
                     $MemberID = (New-GraphGetRequest -uri "https://graph.microsoft.com/beta/users/$Member" -tenantid $TenantId).id
                 }
 
+                # Validate MemberID is a GUID
+                $ValidMemberId = $null
+                if (-not [guid]::TryParseExact($MemberID, 'D', [ref]$ValidMemberId)) {
+                    $Results.Add("Error - Invalid member identifier for $Member`: must be a valid GUID")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid member identifier for $Member" -Sev 'Error'
+                    continue
+                }
+
                 if ($GroupType -eq 'Distribution List' -or $GroupType -eq 'Mail-Enabled Security') {
                     $AddMemberGuid = [Guid]::NewGuid().ToString()
                     $Params = @{ Identity = $GroupId; Member = $Member; BypassSecurityGroupManagerCheck = $true }
@@ -139,7 +159,8 @@ function Invoke-EditGroup {
                         })
                 }
             } catch {
-                $ErrorMessage = Get-CippException -Exception $_
+                $CaughtError = $_
+                $ErrorMessage = Get-CippException -Exception $CaughtError
                 $Results.Add("Error - Failed to add member $Member to $($GroupName): $($ErrorMessage.NormalizedError)")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add member $Member to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
@@ -163,6 +184,14 @@ function Invoke-EditGroup {
                         $DeviceID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/devices(deviceId='$($Device.addedFields.azureADDeviceId)')?`$select=id" -tenantid $TenantId).id
                     }
 
+                    # Validate DeviceID is a GUID
+                    $ValidDeviceId = $null
+                    if (-not [guid]::TryParseExact($DeviceID, 'D', [ref]$ValidDeviceId)) {
+                        $Results.Add("Error - Invalid device identifier for $DeviceLabel`: must be a valid GUID")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid device identifier for $DeviceLabel" -Sev 'Error'
+                        continue
+                    }
+
                     $AddDeviceBody = @{
                         '@odata.id' = ($MemberODataBindString -f $DeviceID)
                     }
@@ -181,7 +210,8 @@ function Invoke-EditGroup {
                         })
                 }
             } catch {
-                $ErrorMessage = Get-CippException -Exception $_
+                $CaughtError = $_
+                $ErrorMessage = Get-CippException -Exception $CaughtError
                 $Results.Add("Error - Failed to add device $DeviceLabel to $($GroupName): $($ErrorMessage.NormalizedError)")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add device $DeviceLabel to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
@@ -213,7 +243,8 @@ function Invoke-EditGroup {
                     $Results.Add('Error - You cannot add a contact to a Security Group or a M365 Group')
                 }
             } catch {
-                $ErrorMessage = Get-CippException -Exception $_
+                $CaughtError = $_
+                $ErrorMessage = Get-CippException -Exception $CaughtError
                 $Results.Add("Error - Failed to add contact $($Member.label) to $($GroupName): $($ErrorMessage.NormalizedError)")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add contact to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
@@ -450,50 +481,89 @@ function Invoke-EditGroup {
                 continue
             }
 
+            # Check for 400 "already exists" - treat as Info, not Error
+            $AlreadyExists = $Response.status -eq 400 -and $Response.body.error.message -match 'already exist'
+            if ($AlreadyExists) {
+                $Message = $GraphLog.message -replace '^Added member ', 'Member is already in group: '
+                $Results.Add("Info - $Message")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
+                continue
+            }
+
             # For member/device additions, verify the operation succeeded by checking membership
             if ($GraphLog.id -match '^add(Member|Device)-(.+)$') {
-                $OperationType = $Matches[1]
-                $MemberIdentifier = $Matches[2]
-                
                 # Extract the actual member/device ID from the request
                 $OriginalRequest = $BulkRequests | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
                 if ($OriginalRequest -and $OriginalRequest.body.'@odata.id') {
                     $MemberId = ($OriginalRequest.body.'@odata.id' -split '/')[-1]
-                    
+
+                    # Validate MemberId is a GUID before using in URL
+                    $ValidMemberId = $null
+                    if (-not [guid]::TryParseExact($MemberId, 'D', [ref]$ValidMemberId)) {
+                        $Message = "$($GraphLog.message) - API accepted the request but could not verify membership (invalid member ID format)"
+                        $Results.Add("Warning - $Message")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
+                        continue
+                    }
+
                     # Verify membership with bounded retry for replication delay
+                    # Use documented Graph API: GET /groups/{id}/members?$filter=id eq '{memberId}'
+                    # Reference: https://learn.microsoft.com/en-us/graph/api/group-list-members
                     $VerifyAttempts = 0
                     $MaxAttempts = 3
                     $Verified = $false
-                    
-                    while ($VerifyAttempts -lt $MaxAttempts -and -not $Verified) {
+                    $CouldNotVerify = $false
+
+                    while ($VerifyAttempts -lt $MaxAttempts -and -not $Verified -and -not $CouldNotVerify) {
                         $VerifyAttempts++
                         if ($VerifyAttempts -gt 1) {
                             Start-Sleep -Seconds 3
                         }
-                        
+
                         try {
-                            # Check if member exists in group
-                            $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($GroupId)/members/$($MemberId)/`$ref"
-                            $null = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true
-                            $Verified = $true
-                        } catch {
-                            # Member not found yet - will retry if attempts remain
-                            if ($VerifyAttempts -ge $MaxAttempts) {
-                                $Message = "$($GraphLog.message) - API returned success but membership verification failed after $MaxAttempts attempts. The member may not have been added."
-                                $Results.Add("Error - $Message")
-                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
+                            # Advanced query with $filter requires ConsistencyLevel header
+                            $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($GroupId)/members?`$filter=id eq '$($MemberId)'&`$select=id&`$count=true"
+                            $CheckResult = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true -ComplexFilter
+                            if ($CheckResult.value -and $CheckResult.value.Count -gt 0) {
+                                $Verified = $true
                             }
+                        } catch {
+                            # Distinguish between not-found and API errors (403, 429, 5xx)
+                            $ErrorMsg = $_.Exception.Message
+                            $StatusCode = $null
+                            if ($_ -match '(\d{3})') {
+                                $StatusCode = [int]$Matches[1]
+                            }
+
+                            # Treat 403, 429, 5xx as "could not verify" (API unavailable)
+                            if ($StatusCode -and ($StatusCode -eq 403 -or $StatusCode -eq 429 -or $StatusCode -ge 500)) {
+                                if ($VerifyAttempts -ge $MaxAttempts) {
+                                    $CouldNotVerify = $true
+                                }
+                            }
+                            # For 404/not-found and other errors, continue retrying
                         }
                     }
-                    
+
                     if ($Verified) {
                         $Message = $GraphLog.message
                         $Results.Add("Success - $Message")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
+                    } elseif ($CouldNotVerify) {
+                        # API error prevented verification - don't claim success
+                        $Message = "$($GraphLog.message) - could not verify membership due to API error"
+                        $Results.Add("Warning - $Message")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
+                    } else {
+                        # Member not found after all retries
+                        $MemberName = ($GraphLog.message -split ' to ')[0] -replace '^Added (member |device )', ''
+                        $Message = "Member $MemberName: API accepted the request but the member was not found on read-back after $MaxAttempts attempts"
+                        $Results.Add("Error - $Message")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
                     }
                 } else {
                     # Couldn't extract member ID for verification - report as uncertain
-                    $Message = "$($GraphLog.message) - API returned success but could not verify membership"
+                    $Message = "$($GraphLog.message) - API accepted the request but could not verify membership"
                     $Results.Add("Warning - $Message")
                     Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
                 }
