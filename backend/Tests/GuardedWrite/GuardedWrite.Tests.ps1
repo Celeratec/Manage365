@@ -544,8 +544,8 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         $Result.Parameters.Keys -contains 'Identity' | Should -BeTrue
         $Result.Parameters.Keys -contains 'EnableInternalSenderAdminNotifications' | Should -BeTrue
         $Result.Parameters.Keys -contains 'InternalSenderAdminAddress' | Should -BeTrue
-        $Result.Parameters.Keys -notcontains 'identity' | Should -BeTrue
-        $Result.Parameters.Keys -notcontains 'enableinternalsenderadminnotifications' | Should -BeTrue
+        $Result.Parameters.Keys -cnotcontains 'identity' | Should -BeTrue
+        $Result.Parameters.Keys -cnotcontains 'enableinternalsenderadminnotifications' | Should -BeTrue
     }
 
     It 'rejects Set-MalwareFilterPolicy with Kelvin, NUL, and Turkish-i parameter names' {
