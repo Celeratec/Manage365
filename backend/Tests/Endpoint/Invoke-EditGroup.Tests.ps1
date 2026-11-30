@@ -34,6 +34,7 @@ BeforeAll {
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
     function Set-CIPPGroupLicense { param($GroupId, $TenantFilter, $AddLicenses, $RemoveLicenses, $Headers, $APIName) }
     function Resolve-CIPPDirectoryId { param($Identity, $TenantFilter) }
+    function Start-Sleep { param($Seconds) }
 
     # Real helper, not a stub: matching Exchange bulk results back to operations is exactly what
     # the reporting assertions below are checking.
@@ -106,7 +107,18 @@ BeforeAll {
 Describe 'Invoke-EditGroup - membership' {
     BeforeEach {
         Mock -CommandName Write-LogMessage -MockWith { }
-        Mock -CommandName New-GraphGetRequest -MockWith { [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' } }
+        Mock -CommandName Start-Sleep -MockWith { }
+        Mock -CommandName New-GraphGetRequest -MockWith {
+            param($uri, $tenantid, $AsApp)
+            if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+            } elseif ($uri -like '*/members/*/$ref') {
+                # Verification succeeds by default
+                [pscustomobject]@{ '@odata.id' = 'verified' }
+            } else {
+                [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+            }
+        }
         Mock -CommandName New-GraphBulkRequest -MockWith { @() }
         Mock -CommandName New-ExoBulkRequest -MockWith { @() }
         Mock -CommandName New-ExoRequest -MockWith { @() }
@@ -193,9 +205,20 @@ Describe 'Invoke-EditGroup - membership' {
             }
         }
 
-        It 'reports success per member once the batch comes back clean' {
+        It 'reports success per member once the batch comes back clean and verification passes' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+            }
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = 'group-guid'; displayName = 'All Office' }
+                } elseif ($uri -like '*/members/user-guid/*ref') {
+                    # Verification succeeds
+                    [pscustomobject]@{ '@odata.id' = 'user-guid' }
+                } else {
+                    throw 'Unexpected URI'
+                }
             }
             Mock -CommandName New-GraphBulkRequest -MockWith {
                 @([pscustomobject]@{ id = 'addMember-sseck@contoso.com'; status = 204 })
@@ -278,14 +301,19 @@ Describe 'Invoke-EditGroup - membership' {
         It 'reports error when POST to /members/$ref fails for Team-backed group' {
             # Verifies that actual failures are not masked as success.
             Mock -CommandName New-GraphGetRequest -MockWith {
-                [pscustomobject]@{
-                    id             = 'group-guid'
-                    displayName    = 'Private Team'
-                    groupTypes     = @('Unified')
-                    mailEnabled    = $true
-                    securityEnabled = $false
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{
+                        id             = 'group-guid'
+                        displayName    = 'Private Team'
+                        groupTypes     = @('Unified')
+                        mailEnabled    = $true
+                        securityEnabled = $false
+                    }
+                } else {
+                    throw 'Not Found'
                 }
-            } -ParameterFilter { $uri -like '*/groups/*' }
+            }
             Mock -CommandName New-GraphBulkRequest -MockWith {
                 @([pscustomobject]@{
                         id     = 'addMember-newuser@contoso.com'
@@ -305,6 +333,156 @@ Describe 'Invoke-EditGroup - membership' {
             $Response = Invoke-EditGroup -Request $Request
 
             $Response.Body.Results | Should -Contain 'Error - Insufficient privileges to complete the operation.'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+        }
+
+        It 'reports error when bulk request returns nothing (empty response)' {
+            # Bug: empty bulk response was treated as success on main branch.
+            # This test fails on main (reports Success) but passes on the fix (reports Error).
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                } else {
+                    throw 'Not Found'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @()  # Empty response - request was dropped or failed
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - No response received for operation: Added member user@contoso.com to Test Group group'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+        }
+
+        It 'reports error when bulk response has mismatched id' {
+            # Bug: id mismatch caused false success on main branch.
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                } else {
+                    throw 'Not Found'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{
+                        id     = 'wrong-id'  # Doesn't match "addMember-user@contoso.com"
+                        status = 204
+                    })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - No response received for operation: Added member user@contoso.com to Test Group group'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+        }
+
+        It 'reports error when API returns 2xx but verification shows member was not added' {
+            # Bug: 2xx status was treated as success even when member wasn't actually added.
+            # This reproduces the exact scenario from Freshdesk #3281229.
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/group-guid' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{
+                        id             = 'group-guid'
+                        displayName    = 'Private Team'
+                        groupTypes     = @('Unified')
+                        mailEnabled    = $true
+                        securityEnabled = $false
+                    }
+                } elseif ($uri -like '*/members/user-guid/*ref') {
+                    # Verification check - member NOT found
+                    throw 'Not Found'
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{
+                        id     = 'addMember-newuser@contoso.com'
+                        status = 204  # Success status
+                    })
+            }
+            $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -BeLike '*Error*verification failed*'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+        }
+
+        It 'reports success when verification succeeds after a retry (replication delay)' {
+            # Verifies that bounded retry works for replication delays.
+            $VerifyAttempt = 0
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri, $tenantid, $AsApp)
+                if ($uri -like '*/groups/group-guid' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{
+                        id             = 'group-guid'
+                        displayName    = 'Test Group'
+                        groupTypes     = @('Unified')
+                        mailEnabled    = $true
+                        securityEnabled = $false
+                    }
+                } elseif ($uri -like '*/members/user-guid/*ref') {
+                    $script:VerifyAttempt++
+                    if ($script:VerifyAttempt -lt 2) {
+                        throw 'Not Found'  # First attempt fails (replication delay)
+                    } else {
+                        [pscustomobject]@{ '@odata.id' = 'user-guid' }  # Second attempt succeeds
+                    }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{
+                        id     = 'addMember-user@contoso.com'
+                        status = 204
+                    })
+            }
+            $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Success - Added member user@contoso.com to Test Group group'
+            $Response.Body.Results | Should -Not -BeLike '*Error*'
+            $script:VerifyAttempt | Should -BeGreaterThan 1
+        }
+
+        It 'surfaces exceptions thrown during member lookup instead of silently ignoring them' {
+            # Bug: exceptions in the AddMembers loop were caught and only logged to Write-Warning.
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/users/*') {
+                    [pscustomobject]@{ id = 'group-guid'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/users/*') {
+                    throw 'Graph API unavailable'
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @('unknown@contoso.com')  # UPN only, requires lookup
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -BeLike '*Error*Graph API unavailable*'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
         }
     }
 

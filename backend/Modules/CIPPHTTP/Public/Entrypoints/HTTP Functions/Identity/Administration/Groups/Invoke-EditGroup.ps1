@@ -139,7 +139,9 @@ function Invoke-EditGroup {
                         })
                 }
             } catch {
-                Write-Warning "Error in AddMembers: $($_.Exception.Message)"
+                $ErrorMessage = Get-CippException -Exception $_
+                $Results.Add("Error - Failed to add member $Member to $($GroupName): $($ErrorMessage.NormalizedError)")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add member $Member to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
         }
     }
@@ -179,8 +181,9 @@ function Invoke-EditGroup {
                         })
                 }
             } catch {
-                Write-Warning "Error in AddDevices: $($_.Exception.Message)"
-                $Results.Add("Error - Failed to add device $DeviceLabel to $($GroupName): $($_.Exception.Message)")
+                $ErrorMessage = Get-CippException -Exception $_
+                $Results.Add("Error - Failed to add device $DeviceLabel to $($GroupName): $($ErrorMessage.NormalizedError)")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add device $DeviceLabel to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
         }
     }
@@ -210,7 +213,9 @@ function Invoke-EditGroup {
                     $Results.Add('Error - You cannot add a contact to a Security Group or a M365 Group')
                 }
             } catch {
-                Write-Warning "Error in AddContacts: $($_.Exception.Message)"
+                $ErrorMessage = Get-CippException -Exception $_
+                $Results.Add("Error - Failed to add contact $($Member.label) to $($GroupName): $($ErrorMessage.NormalizedError)")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Failed to add contact to group: $($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             }
         }
     }
@@ -423,26 +428,81 @@ function Invoke-EditGroup {
 
     Write-Information "Graph Bulk Requests: $($BulkRequests.Count)"
     if ($BulkRequests.Count -gt 0) {
-        #Write-Warning 'EditUser - Executing Graph Bulk Requests'
-        #Write-Information ($BulkRequests | ConvertTo-Json -Depth 10)
         $RawGraphRequest = New-GraphBulkRequest -tenantid $TenantId -scope 'https://graph.microsoft.com/.default' -Requests @($BulkRequests) -asapp $true
-        #Write-Warning 'EditUser - Executing Graph Bulk Requests - Completed'
-        #Write-Information ($RawGraphRequest | ConvertTo-Json -Depth 10)
 
         foreach ($GraphLog in $GraphLogs) {
-            $GraphError = $RawGraphRequest | Where-Object { $_.id -eq $GraphLog.id -and $_.status -notmatch '^2[0-9]+' }
-            if ($GraphError) {
-                # body.error is an object; handing it to Get-NormalizedError whole renders it as
-                # "@{code=Request_BadRequest; message=...; innerError=}" in the operator's face.
-                $Message = Get-NormalizedError -message (Get-CippExoErrorText -ErrorRecord $GraphError.body)
-                $Sev = 'Error'
+            # Match the response by id. If no response exists, treat as failure.
+            $Response = $RawGraphRequest | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
+            
+            if (-not $Response) {
+                # No response for this request - bulk call failed or dropped this operation
+                $Message = "No response received for operation: $($GraphLog.message)"
                 $Results.Add("Error - $Message")
-            } else {
-                $Message = $GraphLog.message
-                $Sev = 'Info'
-                $Results.Add("Success - $Message")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
+                continue
             }
-            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev $Sev
+
+            # Check for non-2xx status
+            if ($Response.status -notmatch '^2[0-9]+$') {
+                $Message = Get-NormalizedError -message (Get-CippExoErrorText -ErrorRecord $Response.body)
+                $Results.Add("Error - $Message")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
+                continue
+            }
+
+            # For member/device additions, verify the operation succeeded by checking membership
+            if ($GraphLog.id -match '^add(Member|Device)-(.+)$') {
+                $OperationType = $Matches[1]
+                $MemberIdentifier = $Matches[2]
+                
+                # Extract the actual member/device ID from the request
+                $OriginalRequest = $BulkRequests | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
+                if ($OriginalRequest -and $OriginalRequest.body.'@odata.id') {
+                    $MemberId = ($OriginalRequest.body.'@odata.id' -split '/')[-1]
+                    
+                    # Verify membership with bounded retry for replication delay
+                    $VerifyAttempts = 0
+                    $MaxAttempts = 3
+                    $Verified = $false
+                    
+                    while ($VerifyAttempts -lt $MaxAttempts -and -not $Verified) {
+                        $VerifyAttempts++
+                        if ($VerifyAttempts -gt 1) {
+                            Start-Sleep -Seconds 3
+                        }
+                        
+                        try {
+                            # Check if member exists in group
+                            $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($GroupId)/members/$($MemberId)/`$ref"
+                            $null = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true
+                            $Verified = $true
+                        } catch {
+                            # Member not found yet - will retry if attempts remain
+                            if ($VerifyAttempts -ge $MaxAttempts) {
+                                $Message = "$($GraphLog.message) - API returned success but membership verification failed after $MaxAttempts attempts. The member may not have been added."
+                                $Results.Add("Error - $Message")
+                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
+                            }
+                        }
+                    }
+                    
+                    if ($Verified) {
+                        $Message = $GraphLog.message
+                        $Results.Add("Success - $Message")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
+                    }
+                } else {
+                    # Couldn't extract member ID for verification - report as uncertain
+                    $Message = "$($GraphLog.message) - API returned success but could not verify membership"
+                    $Results.Add("Warning - $Message")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
+                }
+            } else {
+                # Non-membership operations (remove, owner changes, etc.) - 2xx is sufficient
+                $Message = $GraphLog.message
+                $Results.Add("Success - $Message")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
+            }
         }
     }
 
