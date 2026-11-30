@@ -646,7 +646,7 @@ Describe 'Invoke-EditGroup - membership' {
             $Response = Invoke-EditGroup -Request $Request
 
             $Response.Body.Results | Should -Contain 'Success - Added member one@contoso.com to All Office group'
-            $Response.Body.Results | Should -BeLike '*Error*two@contoso.com*not found on read-back*'
+            $Response.Body.Results | Where-Object { $_ -like '*Error*two@contoso.com*not found on read-back*' } | Should -HaveCount 1
             $Response.Body.Results | Should -Contain 'Success - Added member three@contoso.com to All Office group'
         }
 
@@ -670,7 +670,7 @@ Describe 'Invoke-EditGroup - membership' {
 
             $Response = Invoke-EditGroup -Request $Request
 
-            $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API error*'
+            $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API unavailability*'
             $Response.Body.Results | Should -Not -BeLike '*Success*'
             $Response.Body.Results | Should -Not -BeLike '*Error*'
         }
@@ -757,6 +757,46 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Contain 'Success - Added owner owner@contoso.com to All Office group'
         }
 
+        It 'caps total verification time and reports remaining as warnings when budget exhausted' {
+            # Mock Get-Date to simulate time passing
+            $script:GetDateCallCount = 0
+            Mock -CommandName Get-Date -MockWith {
+                $script:GetDateCallCount++
+                # First call: start time
+                # Subsequent calls: simulate 71 seconds elapsed (exceeds 70s budget)
+                if ($script:GetDateCallCount -eq 1) {
+                    [datetime]'2026-01-01 12:00:00'
+                } else {
+                    [datetime]'2026-01-01 12:01:11'
+                }
+            }
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } else {
+                    throw 'Should not verify when budget exhausted'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @(
+                    [pscustomobject]@{ id = 'addMember-user1@contoso.com'; status = 204 }
+                    [pscustomobject]@{ id = 'addMember-user2@contoso.com'; status = 204 }
+                )
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(
+                    New-Member -Upn 'user1@contoso.com' -Value '11111111-1111-1111-1111-111111111111'
+                    New-Member -Upn 'user2@contoso.com' -Value '22222222-2222-2222-2222-222222222222'
+                )
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Where-Object { $_ -like '*Warning*could not verify (time budget exhausted)*' } | Should -HaveCount 2
+            Should -Invoke New-GraphGetRequest -Times 1 -Exactly -ParameterFilter { $uri -notlike '*/members/*' }
+        }
+
         It 'calls Write-LogMessage exactly once per outcome' {
             $script:LogCalls = 0
             Mock -CommandName Write-LogMessage -MockWith { $script:LogCalls++ }
@@ -828,6 +868,9 @@ Describe 'Invoke-EditGroup - membership' {
                 } else {
                     throw 'Unexpected URI'
                 }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-valid@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddMember = @(
@@ -938,6 +981,9 @@ Describe 'Invoke-EditGroup - membership' {
                 } else {
                     throw 'Unexpected URI'
                 }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addDevice-11111111-2222-3333-4444-555555555555'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddDevice = @(

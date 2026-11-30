@@ -481,6 +481,11 @@ function Invoke-EditGroup {
     if ($BulkRequests.Count -gt 0) {
         $RawGraphRequest = New-GraphBulkRequest -tenantid $TenantId -scope 'https://graph.microsoft.com/.default' -Requests @($BulkRequests) -asapp $true
 
+        # Cap total verification time to stay well under 90s frontend timeout
+        $VerificationStartTime = Get-Date
+        $MaxVerificationSeconds = 70
+        $VerificationBudgetExhausted = $false
+
         foreach ($GraphLog in $GraphLogs) {
             # Match the response by id. If no response exists, treat as failure.
             $Response = $RawGraphRequest | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
@@ -512,6 +517,19 @@ function Invoke-EditGroup {
 
             # For member/device additions, verify the operation succeeded by checking membership
             if ($GraphLog.id -match '^add(Member|Device)-(.+)$') {
+                # Check if verification time budget is exhausted
+                $ElapsedSeconds = ((Get-Date) - $VerificationStartTime).TotalSeconds
+                if ($ElapsedSeconds -ge $MaxVerificationSeconds) {
+                    if (-not $VerificationBudgetExhausted) {
+                        $VerificationBudgetExhausted = $true
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Verification time budget exhausted after ${ElapsedSeconds}s, remaining operations will not be verified" -Sev 'Warning'
+                    }
+                    $Message = "$($GraphLog.message) - could not verify (time budget exhausted)"
+                    $Results.Add("Warning - $Message")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
+                    continue
+                }
+
                 # Extract the actual member/device ID from the request
                 $OriginalRequest = $BulkRequests | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
                 if ($OriginalRequest -and $OriginalRequest.body.'@odata.id') {
