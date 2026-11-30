@@ -191,7 +191,13 @@ function Invoke-EditGroup {
                         # Validate azureADDeviceId is a GUID before using in URL
                         try {
                             $ValidAzureADDeviceId = [guid]::Parse($AzureADDeviceId)
-                            $CanonicalAzureADDeviceId = $ValidAzureADDeviceId.ToString('D')
+                        } catch {
+                            $Results.Add("Error - Invalid Azure AD device identifier for $DeviceLabel`: must be a valid GUID")
+                            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid Azure AD device identifier for $DeviceLabel" -Sev 'Error'
+                            continue
+                        }
+                        $CanonicalAzureADDeviceId = $ValidAzureADDeviceId.ToString('D')
+                        try {
                             $DeviceID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/devices(deviceId='$($CanonicalAzureADDeviceId)')?`$select=id" -tenantid $TenantId).id
                             if (-not $DeviceID) {
                                 $Results.Add("Error - Device $DeviceLabel not found in directory")
@@ -199,14 +205,8 @@ function Invoke-EditGroup {
                                 continue
                             }
                         } catch {
-                            # Check if it's a GUID validation error vs device not found
-                            if ($_.Exception.Message -match 'Cannot convert|not in a recognizable format') {
-                                $Results.Add("Error - Invalid Azure AD device identifier for $DeviceLabel`: must be a valid GUID")
-                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid Azure AD device identifier for $DeviceLabel" -Sev 'Error'
-                            } else {
-                                $Results.Add("Error - Device $DeviceLabel not found in directory")
-                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Device $DeviceLabel not found: $($_.Exception.Message)" -Sev 'Error'
-                            }
+                            $Results.Add("Error - Device $DeviceLabel not found in directory")
+                            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Device $DeviceLabel not found: $($_.Exception.Message)" -Sev 'Error'
                             continue
                         }
                     }
@@ -588,8 +588,8 @@ function Invoke-EditGroup {
                             # Check for Graph not-found error patterns
                             if ($ExceptionMsg -match 'does not exist or one of its queried reference-property objects' -or
                                 $ExceptionMsg -match 'Request_ResourceNotFound' -or
-                                $ExceptionMsg -match 'Resource .* does not exist' -or
-                                $ExceptionMsg -match '404') {
+                                $ExceptionMsg -match "^Resource '[^']+' does not exist" -or
+                                $ExceptionMsg -match 'does not indicate success: 404\b') {
                                 $IsNotFound = $true
                             }
 

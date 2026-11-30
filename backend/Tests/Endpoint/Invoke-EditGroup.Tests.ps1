@@ -781,6 +781,33 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Not -BeLike '*Error*'
         }
 
+        It 'treats 403 with 404 in request-id as Warning (not false-positive not-found), no retries' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/members/*') {
+                    throw 'Insufficient privileges (request-id: 123404ab-4040-1234-1234-123456789abc)'
+                } else {
+                    throw 'Unexpected URI'
+                }
+            } -Verifiable
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API unavailability*'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+            $Response.Body.Results | Should -Not -BeLike '*Error*'
+            # Verify only 1 GET call (no retries for could-not-verify)
+            Should -Invoke -CommandName New-GraphGetRequest -Times 1 -Exactly -ParameterFilter { $uri -like '*/members/*' }
+        }
+
         It 'treats not-found errors as retryable then Error after max attempts' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri)
@@ -1128,6 +1155,53 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Contain 'Error - Invalid device identifier for Invalid: must be a valid GUID'
             $Response.Body.Results | Should -Contain 'Success - Added device Valid to All Office group'
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly
+        }
+
+        It 'reports invalid GUID error for non-GUID azureADDeviceId' {
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                throw 'Should not call Graph for invalid azureADDeviceId'
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddDevice = @([pscustomobject]@{
+                        label       = 'Device with bad azureADDeviceId'
+                        value       = 'placeholder'
+                        addedFields = @{ azureADDeviceId = 'not-a-guid-at-all' }
+                    })
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Invalid Azure AD device identifier for Device with bad azureADDeviceId: must be a valid GUID'
+            Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
+        }
+
+        It 'reports not-found error when device lookup returns empty/null' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/devices*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/devices*') {
+                    # Empty result - device not found
+                    [pscustomobject]@{ id = $null }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                throw 'Should not call Graph when device lookup returns null'
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddDevice = @([pscustomobject]@{
+                        label       = 'Missing Device'
+                        value       = 'placeholder'
+                        addedFields = @{ azureADDeviceId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
+                    })
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Device Missing Device not found in directory'
+            Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
         }
     }
 
