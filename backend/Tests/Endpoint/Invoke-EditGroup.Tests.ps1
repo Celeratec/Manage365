@@ -146,6 +146,62 @@ Describe 'Invoke-EditGroup - membership' {
     }
 
     Context 'Invalid Group ID' {
+        It 'normalizes braced uppercase GUIDs to lowercase D-format' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    # Verify normalized lowercase D-format GUID in URL
+                    $uri | Should -BeLike '*12345678-1234-1234-1234-123456789abc*'
+                    $uri | Should -Not -BeLike '*{*}*'
+                    $uri -cmatch '[A-F]' | Should -BeFalse  # Case-sensitive: no uppercase hex
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789abc'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/devices*') {
+                    # Verify azureADDeviceId normalized to lowercase D-format
+                    $uri | Should -BeLike "*deviceId='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'*"
+                    $uri | Should -Not -BeLike '*{*}*'
+                    $uri -cmatch '[A-F]' | Should -BeFalse  # Case-sensitive: no uppercase hex
+                    [pscustomobject]@{ id = 'dddddddd-dddd-dddd-dddd-dddddddddddd' }
+                } elseif ($uri -like '*/members/*') {
+                    [pscustomobject]@{ id = 'dddddddd-dddd-dddd-dddd-dddddddddddd' }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                param($Requests)
+                # Verify bulk request uses lowercase D-format GUIDs
+                $Requests[0].url | Should -BeLike '*12345678-1234-1234-1234-123456789abc*'
+                $Requests[0].url | Should -Not -BeLike '*{*}*'
+                $Requests[0].url -cmatch '[A-F]' | Should -BeFalse  # Case-sensitive: no uppercase hex
+                $Requests[0].body.'@odata.id' | Should -BeLike '*dddddddd-dddd-dddd-dddd-dddddddddddd*'
+                @([pscustomobject]@{ id = 'addDevice-dddddddd-dddd-dddd-dddd-dddddddddddd'; status = 204 })
+            }
+
+            $Request = [pscustomobject]@{
+                Body    = [pscustomobject]@{
+                    tenantFilter = 'contoso.com'
+                    groupName    = 'Test Group'
+                    groupId      = [pscustomobject]@{
+                        value       = '{12345678-1234-1234-1234-123456789ABC}'  # Braced uppercase
+                        label       = 'Test Group'
+                        addedFields = [pscustomobject]@{ groupType = 'Security' }
+                    }
+                    AddDevice    = @([pscustomobject]@{
+                            label       = 'Test Device'
+                            value       = 'placeholder'
+                            addedFields = @{ azureADDeviceId = '{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}' }  # Braced uppercase
+                        })
+                }
+                Query   = [pscustomobject]@{}
+                Headers = @{ 'x-ms-client-principal' = $env:TESTUSER_HEADER }
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.StatusCode | Should -Be 200
+            $Response.Body.Results | Should -Contain 'Success - Added device Test Device to Test Group group'
+        }
+
         It 'rejects invalid group GUID and returns 400 without calling Graph' {
             Mock -CommandName New-GraphGetRequest -MockWith {
                 throw 'Should not call Graph for invalid group GUID'
@@ -650,13 +706,13 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Contain 'Success - Added member three@contoso.com to All Office group'
         }
 
-        It 'treats 403/429/5xx as could-not-verify warning, not error' {
+        It 'treats 403 as could-not-verify warning (bare string exception)' {
             Mock -CommandName New-GraphGetRequest -MockWith {
-                param($uri, $tenantid, $AsApp, $ComplexFilter)
+                param($uri)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
                 } elseif ($uri -like '*/members/*') {
-                    throw 'Response status code does not indicate success: 503 (Service Unavailable)'
+                    throw 'Insufficient privileges to complete the operation.'
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -673,6 +729,81 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API unavailability*'
             $Response.Body.Results | Should -Not -BeLike '*Success*'
             $Response.Body.Results | Should -Not -BeLike '*Error*'
+        }
+
+        It 'treats 429 throttled as could-not-verify warning (bare string exception)' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/members/*') {
+                    throw 'Too Many Requests'
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API unavailability*'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+            $Response.Body.Results | Should -Not -BeLike '*Error*'
+        }
+
+        It 'treats 503 Service Unavailable as could-not-verify warning (bare string exception)' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/members/*') {
+                    throw 'Service Unavailable'
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -BeLike '*Warning*could not verify membership due to API unavailability*'
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+            $Response.Body.Results | Should -Not -BeLike '*Error*'
+        }
+
+        It 'treats not-found errors as retryable then Error after max attempts' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
+                } elseif ($uri -like '*/members/*') {
+                    throw "Resource '87654321-4321-4321-4321-210987654321' does not exist or one of its queried reference-property objects are not present."
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Where-Object { $_ -like '*Error*not found on read-back*' } | Should -HaveCount 1
+            $Response.Body.Results | Should -Not -BeLike '*Success*'
+            $Response.Body.Results | Should -Not -BeLike '*Warning*'
         }
 
         It 'treats 400 already-exists as Info, not Error' {

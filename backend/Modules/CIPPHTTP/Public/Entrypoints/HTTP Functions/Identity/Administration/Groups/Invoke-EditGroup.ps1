@@ -193,9 +193,20 @@ function Invoke-EditGroup {
                             $ValidAzureADDeviceId = [guid]::Parse($AzureADDeviceId)
                             $CanonicalAzureADDeviceId = $ValidAzureADDeviceId.ToString('D')
                             $DeviceID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/devices(deviceId='$($CanonicalAzureADDeviceId)')?`$select=id" -tenantid $TenantId).id
+                            if (-not $DeviceID) {
+                                $Results.Add("Error - Device $DeviceLabel not found in directory")
+                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Device $DeviceLabel not found" -Sev 'Error'
+                                continue
+                            }
                         } catch {
-                            $Results.Add("Error - Invalid Azure AD device identifier for $DeviceLabel`: must be a valid GUID")
-                            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid Azure AD device identifier for $DeviceLabel" -Sev 'Error'
+                            # Check if it's a GUID validation error vs device not found
+                            if ($_.Exception.Message -match 'Cannot convert|not in a recognizable format') {
+                                $Results.Add("Error - Invalid Azure AD device identifier for $DeviceLabel`: must be a valid GUID")
+                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid Azure AD device identifier for $DeviceLabel" -Sev 'Error'
+                            } else {
+                                $Results.Add("Error - Device $DeviceLabel not found in directory")
+                                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Device $DeviceLabel not found: $($_.Exception.Message)" -Sev 'Error'
+                            }
                             continue
                         }
                     }
@@ -489,7 +500,7 @@ function Invoke-EditGroup {
         foreach ($GraphLog in $GraphLogs) {
             # Match the response by id. If no response exists, treat as failure.
             $Response = $RawGraphRequest | Where-Object { $_.id -eq $GraphLog.id } | Select-Object -First 1
-            
+
             if (-not $Response) {
                 # No response for this request - bulk call failed or dropped this operation
                 $Message = "No response received for operation: $($GraphLog.message)"
@@ -547,8 +558,8 @@ function Invoke-EditGroup {
                     }
 
                     # Verify membership with bounded retry for replication delay
-                    # Use direct member lookup: GET /groups/{id}/members/{mid} returns 404 if not found
-                    # Reference: https://learn.microsoft.com/en-us/graph/api/group-get-member
+                    # Use direct member lookup: GET /groups/{id}/members/{id}
+                    # Behavior to be verified on non-production tenant after deploy
                     $VerifyAttempts = 0
                     $MaxAttempts = 3
                     $Verified = $false
@@ -561,7 +572,7 @@ function Invoke-EditGroup {
                         }
 
                         try {
-                            # Direct lookup: returns the member object if found, 404 if not
+                            # Direct lookup: returns the member object if found, throws on not-found
                             # Note: New-GraphGetRequest automatically unwraps .value if present
                             $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($CanonicalGroupId)/members/$($CanonicalVerifyMemberId)?`$select=id"
                             $CheckResult = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true
@@ -569,32 +580,29 @@ function Invoke-EditGroup {
                                 $Verified = $true
                             }
                         } catch {
-                            # Distinguish between not-found (404) and API errors (403, 429, 5xx)
-                            # Check if the exception has a StatusCode property or parse from message
-                            $StatusCode = $null
-                            
-                            # Try to get status from exception properties first
-                            if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response.StatusCode) {
-                                $StatusCode = [int]$_.Exception.Response.StatusCode
-                            } elseif ($_.Exception.PSObject.Properties['StatusCode']) {
-                                $StatusCode = [int]$_.Exception.StatusCode
-                            } else {
-                                # Parse from message as fallback
-                                $ExceptionMsg = $_.Exception.Message
-                                if ($ExceptionMsg -match 'status code[^:]*:\s*(\d{3})') {
-                                    $StatusCode = [int]$Matches[1]
-                                } elseif ($ExceptionMsg -match '(\d{3})\s*\(') {
-                                    $StatusCode = [int]$Matches[1]
-                                }
+                            # New-GraphGetRequest throws bare strings (RuntimeException with no Response/StatusCode)
+                            # Invert logic: only recognize specific not-found patterns, treat all else as could-not-verify
+                            $ExceptionMsg = $_.Exception.Message
+                            $IsNotFound = $false
+
+                            # Check for Graph not-found error patterns
+                            if ($ExceptionMsg -match 'does not exist or one of its queried reference-property objects' -or
+                                $ExceptionMsg -match 'Request_ResourceNotFound' -or
+                                $ExceptionMsg -match 'Resource .* does not exist' -or
+                                $ExceptionMsg -match '404') {
+                                $IsNotFound = $true
                             }
 
-                            # Treat 403, 429, 5xx as "could not verify" (API unavailable)
-                            if ($StatusCode -and ($StatusCode -eq 403 -or $StatusCode -eq 429 -or $StatusCode -ge 500)) {
+                            if ($IsNotFound) {
+                                # Not found - eligible for retry, will error after max attempts
                                 if ($VerifyAttempts -ge $MaxAttempts) {
-                                    $CouldNotVerify = $true
+                                    # Still not found after retries - member was not added
                                 }
+                            } else {
+                                # Any other exception (403 Insufficient privileges, 429 Too Many Requests,
+                                # 500/503 Service Unavailable, UnknownError, etc.) = could not verify
+                                $CouldNotVerify = $true
                             }
-                            # For 404/not-found and other errors, continue retrying
                         }
                     }
 
