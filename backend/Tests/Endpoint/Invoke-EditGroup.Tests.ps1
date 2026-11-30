@@ -126,14 +126,14 @@ Describe 'Invoke-EditGroup - membership' {
         Mock -CommandName Resolve-CIPPDirectoryId -MockWith {
             param($Identity, $TenantFilter)
             $Map = @{
-                'existing@contoso.com' = 'existing-guid'
-                'boss@contoso.com'     = 'boss-guid'
-                'keep@contoso.com'     = 'keep-guid'
-                'drop@contoso.com'     = 'drop-guid'
-                'existing-guid'        = 'existing-guid'
-                'boss-guid'            = 'boss-guid'
-                'keep-guid'            = 'keep-guid'
-                'drop-guid'            = 'drop-guid'
+                'existing@contoso.com' = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+                'boss@contoso.com'     = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+                'keep@contoso.com'     = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+                'drop@contoso.com'     = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
+                'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'        = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+                'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'            = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+                'cccccccc-cccc-cccc-cccc-cccccccccccc'            = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+                'dddddddd-dddd-dddd-dddd-dddddddddddd'            = 'dddddddd-dddd-dddd-dddd-dddddddddddd'
             }
             foreach ($raw in @($Identity)) {
                 $id = $Map[$raw] ?? $raw
@@ -145,10 +145,42 @@ Describe 'Invoke-EditGroup - membership' {
         }
     }
 
+    Context 'Invalid Group ID' {
+        It 'rejects invalid group GUID and returns 400 without calling Graph' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                throw 'Should not call Graph for invalid group GUID'
+            }
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                throw 'Should not call Graph for invalid group GUID'
+            }
+            $Request = [pscustomobject]@{
+                Body    = [pscustomobject]@{
+                    tenantFilter = 'contoso.com'
+                    groupName    = 'Invalid Group'
+                    groupId      = [pscustomobject]@{
+                        value       = 'not-a-guid'
+                        label       = 'Invalid Group'
+                        addedFields = [pscustomobject]@{ groupType = 'Security' }
+                    }
+                    AddMember    = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+                }
+                Query   = [pscustomobject]@{}
+                Headers = @{ 'x-ms-client-principal' = $env:TESTUSER_HEADER }
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.StatusCode | Should -Be 400
+            $Response.Body.Results | Should -Contain 'Error - Invalid group identifier: not-a-guid must be a valid GUID'
+            Should -Invoke New-GraphGetRequest -Times 0 -Exactly
+            Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
+        }
+    }
+
     Context 'Adding members' {
         It 'POSTs to /members/$ref with @odata.id for a security group' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -156,7 +188,7 @@ Describe 'Invoke-EditGroup - membership' {
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'POST' -and
                 $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/$ref' -and
-                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/87654321-4321-4321-4321-210987654321'
             }
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
         }
@@ -166,7 +198,7 @@ Describe 'Invoke-EditGroup - membership' {
             @{ GroupType = 'Mail-Enabled Security' }
         ) {
             $Request = New-GroupRequest -GroupType $GroupType -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -180,11 +212,24 @@ Describe 'Invoke-EditGroup - membership' {
             Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
         }
 
+        It 'accepts UPN value for Distribution List add (no GUID validation)' {
+            $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'newuser@contoso.com')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            Should -Invoke New-ExoBulkRequest -Times 1 -Exactly -ParameterFilter {
+                $cmdletArray[0].CmdletInput.Parameters.Member -eq 'newuser@contoso.com'
+            }
+            $Response.Body.Results | Should -Not -Contain 'Error - Invalid member identifier*'
+        }
+
         It 'batches several members into one bulk call' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddMember = @(
-                    New-Member -Upn 'one@contoso.com' -Value 'user-1'
-                    New-Member -Upn 'two@contoso.com' -Value 'user-2'
+                    New-Member -Upn 'one@contoso.com' -Value '11111111-1111-1111-1111-111111111111'
+                    New-Member -Upn 'two@contoso.com' -Value '22222222-2222-2222-2222-222222222222'
                 )
             }
 
@@ -195,27 +240,27 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'resolves a member given only as a UPN by the Add to Group user action' {
             # That action posts bare strings rather than autocomplete options.
-            Mock -CommandName New-GraphGetRequest -MockWith { [pscustomobject]@{ id = 'resolved-guid' } } -ParameterFilter { $uri -like '*/users/*' }
+            Mock -CommandName New-GraphGetRequest -MockWith { [pscustomobject]@{ id = '99999999-9999-9999-9999-999999999999' } } -ParameterFilter { $uri -like '*/users/*' }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{ AddMember = @('sseck@contoso.com') }
 
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/resolved-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/99999999-9999-9999-9999-999999999999'
             }
         }
 
         It 'reports success per member once the batch comes back clean and verification passes' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
-                } elseif ($uri -like '*/members/user-guid/*ref') {
-                    # Verification succeeds
-                    [pscustomobject]@{ '@odata.id' = 'user-guid' }
+                } elseif ($uri -like '*/members/87654321-4321-4321-4321-210987654321*') {
+                    # Direct lookup succeeds - return member object
+                    [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -233,7 +278,7 @@ Describe 'Invoke-EditGroup - membership' {
             # Graph returns body.error as an object; passing it through whole showed the operator
             # "@{code=Request_BadRequest; message=...; innerError=}".
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
             Mock -CommandName New-GraphBulkRequest -MockWith {
                 @([pscustomobject]@{
@@ -257,7 +302,7 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'reports the Graph error when a member add comes back non-2xx' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
             Mock -CommandName New-GraphBulkRequest -MockWith {
                 @([pscustomobject]@{
@@ -285,7 +330,7 @@ Describe 'Invoke-EditGroup - membership' {
                 }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
-                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -293,7 +338,7 @@ Describe 'Invoke-EditGroup - membership' {
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'POST' -and
                 $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/$ref' -and
-                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/user-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/87654321-4321-4321-4321-210987654321'
             }
             Should -Invoke New-ExoBulkRequest -Times 0 -Exactly
         }
@@ -327,7 +372,7 @@ Describe 'Invoke-EditGroup - membership' {
                     })
             }
             $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
-                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -351,7 +396,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @()  # Empty response - request was dropped or failed
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -377,7 +422,7 @@ Describe 'Invoke-EditGroup - membership' {
                     })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -399,9 +444,9 @@ Describe 'Invoke-EditGroup - membership' {
                         mailEnabled    = $true
                         securityEnabled = $false
                     }
-                } elseif ($uri -like '*/members?*filter*') {
-                    # Verification check - member NOT found
-                    [pscustomobject]@{ value = @() }
+                } elseif ($uri -like '*/members/*') {
+                    # Direct lookup - member NOT found, throw 404
+                    throw 'Response status code does not indicate success: 404 (Not Found)'
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -413,7 +458,7 @@ Describe 'Invoke-EditGroup - membership' {
                     })
             }
             $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
-                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'newuser@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -435,14 +480,14 @@ Describe 'Invoke-EditGroup - membership' {
                         mailEnabled    = $true
                         securityEnabled = $false
                     }
-                } elseif ($uri -like '*/members?*filter*') {
+                } elseif ($uri -like '*/members/*') {
                     $script:VerifyAttempt++
                     if ($script:VerifyAttempt -lt 2) {
                         # First attempt - not found yet (replication delay)
-                        [pscustomobject]@{ value = @() }
+                        throw 'Response status code does not indicate success: 404 (Not Found)'
                     } else {
-                        # Second attempt succeeds
-                        [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
+                        # Second attempt succeeds - return member object
+                        [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
                     }
                 } else {
                     throw 'Unexpected URI'
@@ -455,7 +500,7 @@ Describe 'Invoke-EditGroup - membership' {
                     })
             }
             $Request = New-GroupRequest -GroupType 'Microsoft 365' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -492,12 +537,12 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter=id eq*') {
-                    # Verify the exact URL format
-                    $uri | Should -BeLike '*$filter=id eq*'
+                } elseif ($uri -like '*/members/87654321-4321-4321-4321-210987654321*') {
+                    # Direct member lookup - verify URL format
                     $uri | Should -BeLike '*$select=id*'
-                    $uri | Should -BeLike '*$count=true*'
-                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
+                    $uri | Should -Not -BeLike '*$filter*'
+                    $uri | Should -Not -BeLike '*$count*'
+                    [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -506,7 +551,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -514,15 +559,16 @@ Describe 'Invoke-EditGroup - membership' {
             $Response.Body.Results | Should -Contain 'Success - Added member user@contoso.com to All Office group'
         }
 
-        It 'sends ConsistencyLevel eventual header with ComplexFilter for advanced query' {
-            $script:ComplexFilterUsed = $false
+        It 'uses direct member lookup without ComplexFilter' {
+            $script:DirectLookupCalled = $false
             Mock -CommandName New-GraphGetRequest -MockWith {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
-                    $script:ComplexFilterUsed = $ComplexFilter
-                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
+                } elseif ($uri -like '*/members/87654321-4321-4321-4321-210987654321*') {
+                    $script:DirectLookupCalled = $true
+                    $ComplexFilter | Should -Be $false
+                    [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -531,12 +577,12 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
 
-            $script:ComplexFilterUsed | Should -Be $true
+            $script:DirectLookupCalled | Should -Be $true
         }
 
         It 'retries verification exactly 3 times and sleeps between attempts' {
@@ -547,9 +593,9 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
+                } elseif ($uri -like '*/members/*') {
                     $script:VerifyAttempts++
-                    [pscustomobject]@{ value = @() }  # Never found
+                    throw 'Response status code does not indicate success: 404 (Not Found)'
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -558,7 +604,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -572,12 +618,12 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter=id eq ''user-1''*') {
-                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-1' }) }
-                } elseif ($uri -like '*/members?*filter=id eq ''user-2''*') {
-                    [pscustomobject]@{ value = @() }  # Not found
-                } elseif ($uri -like '*/members?*filter=id eq ''user-3''*') {
-                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-3' }) }
+                } elseif ($uri -like '*/members/11111111-1111-1111-1111-111111111111*') {
+                    [pscustomobject]@{ id = '11111111-1111-1111-1111-111111111111' }
+                } elseif ($uri -like '*/members/22222222-2222-2222-2222-222222222222*') {
+                    throw 'Response status code does not indicate success: 404 (Not Found)'
+                } elseif ($uri -like '*/members/33333333-3333-3333-3333-333333333333*') {
+                    [pscustomobject]@{ id = '33333333-3333-3333-3333-333333333333' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -591,9 +637,9 @@ Describe 'Invoke-EditGroup - membership' {
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
                 AddMember = @(
-                    New-Member -Upn 'one@contoso.com' -Value 'user-1'
-                    New-Member -Upn 'two@contoso.com' -Value 'user-2'
-                    New-Member -Upn 'three@contoso.com' -Value 'user-3'
+                    New-Member -Upn 'one@contoso.com' -Value '11111111-1111-1111-1111-111111111111'
+                    New-Member -Upn 'two@contoso.com' -Value '22222222-2222-2222-2222-222222222222'
+                    New-Member -Upn 'three@contoso.com' -Value '33333333-3333-3333-3333-333333333333'
                 )
             }
 
@@ -609,7 +655,7 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
+                } elseif ($uri -like '*/members/*') {
                     throw 'Response status code does not indicate success: 503 (Service Unavailable)'
                 } else {
                     throw 'Unexpected URI'
@@ -619,7 +665,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -650,7 +696,7 @@ Describe 'Invoke-EditGroup - membership' {
                     })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -665,9 +711,9 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
+                } elseif ($uri -like '*/members/*') {
                     $script:VerifyCalled = $true
-                    [pscustomobject]@{ value = @() }
+                    @()
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -676,7 +722,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'removeMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                RemoveMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                RemoveMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -691,9 +737,9 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
+                } elseif ($uri -like '*/members/*') {
                     $script:VerifyCalled = $true
-                    [pscustomobject]@{ value = @() }
+                    @()
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -702,7 +748,7 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addOwner-owner@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddOwner = @(New-Member -Upn 'owner@contoso.com' -Value 'owner-guid')
+                AddOwner = @(New-Member -Upn 'owner@contoso.com' -Value '00000000-0000-0000-0000-000000000001')
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -718,8 +764,8 @@ Describe 'Invoke-EditGroup - membership' {
                 param($uri, $tenantid, $AsApp, $ComplexFilter)
                 if ($uri -like '*/groups/*' -and $uri -notlike '*/members*') {
                     [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'Test Group' }
-                } elseif ($uri -like '*/members?*filter*') {
-                    [pscustomobject]@{ value = @([pscustomobject]@{ id = 'user-guid' }) }
+                } elseif ($uri -like '*/members/*') {
+                    [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
                 } else {
                     throw 'Unexpected URI'
                 }
@@ -728,32 +774,93 @@ Describe 'Invoke-EditGroup - membership' {
                 @([pscustomobject]@{ id = 'addMember-user@contoso.com'; status = 204 })
             }
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'user@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'user@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $Response = Invoke-EditGroup -Request $Request
 
             $script:LogCalls | Should -Be 1
         }
+
+        It 'treats 400 "already exists" as Info when member is already in group' {
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                @([pscustomobject]@{
+                        id     = 'addMember-existing@contoso.com'
+                        status = 400
+                        body   = @{
+                            error = @{
+                                message = 'One or more added object references already exist'
+                            }
+                        }
+                    })
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'existing@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Info - Member is already in group: existing@contoso.com to All Office group'
+            Should -Invoke Write-LogMessage -Times 1 -Exactly -ParameterFilter { $Sev -eq 'Info' }
+        }
+
+        It 'rejects invalid member GUID and reports error without Graph call' {
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                throw 'Should not call Graph for invalid GUID'
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(New-Member -Upn 'invalid-user' -Value 'not-a-guid')
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Invalid member identifier for invalid-user: must be a valid GUID for Graph API'
+            Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
+        }
+
+        It 'processes valid members after invalid GUID member' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
+                } elseif ($uri -like '*/members/87654321-4321-4321-4321-210987654321*') {
+                    [pscustomobject]@{ id = '87654321-4321-4321-4321-210987654321' }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddMember = @(
+                    New-Member -Upn 'invalid' -Value 'not-a-guid'
+                    New-Member -Upn 'valid@contoso.com' -Value '87654321-4321-4321-4321-210987654321'
+                )
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Invalid member identifier for invalid: must be a valid GUID for Graph API'
+            $Response.Body.Results | Should -Contain 'Success - Added member valid@contoso.com to All Office group'
+            Should -Invoke New-GraphBulkRequest -Times 1 -Exactly
+        }
     }
 
     Context 'Removing members' {
         It 'DELETEs the member reference for a security group' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Requests[0].method -eq 'DELETE' -and
-                $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/user-guid/$ref'
+                $Requests[0].url -eq 'groups/12345678-1234-1234-1234-123456789012/members/87654321-4321-4321-4321-210987654321/$ref'
             }
         }
 
         It 'uses Remove-DistributionGroupMember for a distribution list' {
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
-                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -766,8 +873,8 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'adds and removes in the same request' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember    = @(New-Member -Upn 'one@contoso.com' -Value 'user-1')
-                RemoveMember = @(New-Member -Upn 'two@contoso.com' -Value 'user-2')
+                AddMember    = @(New-Member -Upn 'one@contoso.com' -Value '11111111-1111-1111-1111-111111111111')
+                RemoveMember = @(New-Member -Upn 'two@contoso.com' -Value '22222222-2222-2222-2222-222222222222')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -786,7 +893,7 @@ Describe 'Invoke-EditGroup - membership' {
             @{ GroupType = 'Mail-Enabled Security' }
         ) {
             $Request = New-GroupRequest -GroupType $GroupType -Body @{
-                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = 'device-guid' })
+                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = '11111111-2222-3333-4444-555555555555' })
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -797,21 +904,60 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'binds a device into a security group through Graph' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = 'device-guid' })
+                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = '11111111-2222-3333-4444-555555555555' })
             }
 
             $null = Invoke-EditGroup -Request $Request
 
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/11111111-2222-3333-4444-555555555555'
             }
+        }
+
+        It 'rejects invalid device GUID and reports error without Graph call' {
+            Mock -CommandName New-GraphBulkRequest -MockWith {
+                throw 'Should not call Graph for invalid GUID'
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddDevice = @([pscustomobject]@{ label = 'Invalid Device'; value = 'not-a-guid' })
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Invalid device identifier for Invalid Device: must be a valid GUID'
+            Should -Invoke New-GraphBulkRequest -Times 0 -Exactly
+        }
+
+        It 'processes valid devices after invalid GUID device' {
+            Mock -CommandName New-GraphGetRequest -MockWith {
+                param($uri)
+                if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {
+                    [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All Office' }
+                } elseif ($uri -like '*/members/11111111-2222-3333-4444-555555555555*') {
+                    [pscustomobject]@{ id = '11111111-2222-3333-4444-555555555555' }
+                } else {
+                    throw 'Unexpected URI'
+                }
+            }
+            $Request = New-GroupRequest -GroupType 'Security' -Body @{
+                AddDevice = @(
+                    [pscustomobject]@{ label = 'Invalid'; value = 'not-a-guid' }
+                    [pscustomobject]@{ label = 'Valid'; value = '11111111-2222-3333-4444-555555555555' }
+                )
+            }
+
+            $Response = Invoke-EditGroup -Request $Request
+
+            $Response.Body.Results | Should -Contain 'Error - Invalid device identifier for Invalid: must be a valid GUID'
+            $Response.Body.Results | Should -Contain 'Success - Added device Valid to All Office group'
+            Should -Invoke New-GraphBulkRequest -Times 1 -Exactly
         }
     }
 
     Context 'Owners' {
         It 'POSTs an owner reference for a security group' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddOwner = @(New-Member -Upn 'boss@contoso.com' -Value 'owner-guid')
+                AddOwner = @(New-Member -Upn 'boss@contoso.com' -Value '00000000-0000-0000-0000-000000000001')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -833,8 +979,8 @@ Describe 'Invoke-EditGroup - membership' {
             Should -Invoke New-ExoBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Set = $cmdletArray | Where-Object { $_.CmdletInput.CmdletName -eq 'Set-DistributionGroup' }
                 $Set -and
-                $Set.CmdletInput.Parameters.ManagedBy -contains 'existing-guid' -and
-                $Set.CmdletInput.Parameters.ManagedBy -contains 'boss-guid'
+                $Set.CmdletInput.Parameters.ManagedBy -contains 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' -and
+                $Set.CmdletInput.Parameters.ManagedBy -contains 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
             }
         }
 
@@ -866,8 +1012,8 @@ Describe 'Invoke-EditGroup - membership' {
             Should -Invoke New-ExoBulkRequest -Times 1 -Exactly -ParameterFilter {
                 $Set = $cmdletArray | Where-Object { $_.CmdletInput.CmdletName -eq 'Set-DistributionGroup' }
                 $Set -and
-                $Set.CmdletInput.Parameters.ManagedBy -contains 'keep-guid' -and
-                $Set.CmdletInput.Parameters.ManagedBy -notcontains 'drop-guid' -and
+                $Set.CmdletInput.Parameters.ManagedBy -contains 'cccccccc-cccc-cccc-cccc-cccccccccccc' -and
+                $Set.CmdletInput.Parameters.ManagedBy -notcontains 'dddddddd-dddd-dddd-dddd-dddddddddddd' -and
                 $Set.CmdletInput.Parameters.ManagedBy -notcontains 'drop@contoso.com'
             }
         }
@@ -886,7 +1032,7 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'sends a classic distribution list to Exchange even when the form said Security' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -899,7 +1045,7 @@ Describe 'Invoke-EditGroup - membership' {
 
         It 'sends a removal from a mislabelled distribution list to Exchange too' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                RemoveMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -918,7 +1064,7 @@ Describe 'Invoke-EditGroup - membership' {
                     tenantFilter = 'contoso.com'
                     groupName    = 'SG-LIC-M365'
                     groupId      = '12345678-1234-1234-1234-123456789012'
-                    AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                    AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
                 }
                 Headers = @{}
                 Params  = @{ CIPPEndpoint = 'EditGroup' }
@@ -936,7 +1082,7 @@ Describe 'Invoke-EditGroup - membership' {
                 [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'IEQ - ALL'; groupTypes = @('Unified'); mailEnabled = $true; securityEnabled = $false }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -950,7 +1096,7 @@ Describe 'Invoke-EditGroup - membership' {
                 [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request
@@ -966,20 +1112,20 @@ Describe 'Invoke-EditGroup - membership' {
                 [pscustomobject]@{ id = '12345678-1234-1234-1234-123456789012'; displayName = 'All-Users'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true }
             } -ParameterFilter { $uri -like '*/groups/*' }
             $Request = New-GroupRequest -GroupType 'Distribution List' -Body @{
-                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = 'device-guid' })
+                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = '11111111-2222-3333-4444-555555555555' })
             }
 
             $Response = Invoke-EditGroup -Request $Request
 
             $Response.Body.Results | Should -Not -Contain 'Error - Devices cannot be added to a Distribution List group'
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
-                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/device-guid'
+                $Requests[0].body.'@odata.id' -eq 'https://graph.microsoft.com/v1.0/directoryObjects/11111111-2222-3333-4444-555555555555'
             }
         }
 
         It 'still refuses a device on a group that really is a distribution list' {
             $Request = New-GroupRequest -GroupType 'Security' -Body @{
-                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = 'device-guid' })
+                AddDevice = @([pscustomobject]@{ label = 'LAPTOP-01'; value = '11111111-2222-3333-4444-555555555555' })
             }
 
             $Response = Invoke-EditGroup -Request $Request
@@ -998,7 +1144,7 @@ Describe 'Invoke-EditGroup - membership' {
                     groupName    = 'All Office'
                     groupId      = '12345678-1234-1234-1234-123456789012'
                     groupType    = 'Distribution List'
-                    AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                    AddMember    = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
                 }
                 Headers = @{}
                 Params  = @{ CIPPEndpoint = 'EditGroup' }
@@ -1014,7 +1160,7 @@ Describe 'Invoke-EditGroup - membership' {
         It 'matches the group type regardless of casing' {
             # /api/ListGroups emits 'Distribution List'; other callers use 'Distribution list'.
             $Request = New-GroupRequest -GroupType 'Distribution list' -Body @{
-                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value 'user-guid')
+                AddMember = @(New-Member -Upn 'sseck@contoso.com' -Value '87654321-4321-4321-4321-210987654321')
             }
 
             $null = Invoke-EditGroup -Request $Request

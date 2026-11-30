@@ -31,7 +31,9 @@ function Invoke-EditGroup {
             })
     }
 
-    $OrgGroup = New-GraphGetRequest -uri "https://graph.microsoft.com/beta/groups/$($GroupId)" -tenantid $UserObj.tenantFilter
+    # Use canonicalized GUID in URL
+    $CanonicalGroupId = $ValidGroupId.ToString('D')
+    $OrgGroup = New-GraphGetRequest -uri "https://graph.microsoft.com/beta/groups/$($CanonicalGroupId)" -tenantid $UserObj.tenantFilter
 
     # The type above is whatever the form posted, and it decides every Exchange-vs-Graph branch
     # below. Graph cannot change membership on a classic distribution list or a mail-enabled
@@ -106,27 +108,19 @@ function Invoke-EditGroup {
     }
 
     if ($AddMembers) {
-        $AddMembers | ForEach-Object {
+        foreach ($AddMemberItem in $AddMembers) {
             try {
                 # Add to group user action and edit group page sends in different formats, so we need to handle both
-                $Member = $_.addedFields.userPrincipalName ?? $_.value ?? $_
-                $MemberID = $_.value
+                $Member = $AddMemberItem.addedFields.userPrincipalName ?? $AddMemberItem.value ?? $AddMemberItem
+                $MemberID = $AddMemberItem.value
                 if (!$MemberID) {
                     $MemberID = (New-GraphGetRequest -uri "https://graph.microsoft.com/beta/users/$Member" -tenantid $TenantId).id
                 }
 
-                # Validate MemberID is a GUID
-                try {
-                    $ValidMemberId = [guid]::Parse($MemberID)
-                } catch {
-                    $Results.Add("Error - Invalid member identifier for $Member`: must be a valid GUID")
-                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid member identifier for $Member" -Sev 'Error'
-                    continue
-                }
-
                 if ($GroupType -eq 'Distribution List' -or $GroupType -eq 'Mail-Enabled Security') {
+                    # Exchange path accepts UPN/email, no GUID validation needed
                     $AddMemberGuid = [Guid]::NewGuid().ToString()
-                    $Params = @{ Identity = $GroupId; Member = $Member; BypassSecurityGroupManagerCheck = $true }
+                    $Params = @{ Identity = $CanonicalGroupId; Member = $Member; BypassSecurityGroupManagerCheck = $true }
                     # Write-Host ($UserObj | ConvertTo-Json -Depth 10) #Debugging line
                     $ExoBulkRequests.Add(@{
                             CmdletInput   = @{
@@ -141,7 +135,17 @@ function Invoke-EditGroup {
                             OperationGuid = $AddMemberGuid
                         })
                 } else {
-                    $MemberIDs = $MemberODataBindString -f $MemberID
+                    # Graph path requires a valid GUID for the directory object
+                    try {
+                        $ParsedMemberId = [guid]::Parse($MemberID)
+                        $CanonicalMemberId = $ParsedMemberId.ToString('D')
+                    } catch {
+                        $Results.Add("Error - Invalid member identifier for $Member`: must be a valid GUID for Graph API")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid member identifier for $Member" -Sev 'Error'
+                        continue
+                    }
+
+                    $MemberIDs = $MemberODataBindString -f $CanonicalMemberId
                     $AddMemberBody = @{
                         '@odata.id' = $MemberIDs
                     }
@@ -149,7 +153,7 @@ function Invoke-EditGroup {
                     $BulkRequests.Add(@{
                             id      = "addMember-$Member"
                             method  = 'POST'
-                            url     = "groups/$($GroupId)/members/`$ref"
+                            url     = "groups/$($CanonicalGroupId)/members/`$ref"
                             body    = $AddMemberBody
                             headers = @{
                                 'Content-Type' = 'application/json'
@@ -169,10 +173,10 @@ function Invoke-EditGroup {
         }
     }
 
-    $AddDevices = $UserObj.AddDevice
-    if ($AddDevices) {
-        $AddDevices | ForEach-Object {
-            $Device = $_
+    $AddDevices = @($UserObj.AddDevice | Where-Object { $_ })
+    if ($AddDevices.Count -gt 0) {
+        foreach ($DeviceItem in $AddDevices) {
+            $Device = $DeviceItem
             try {
                 $DeviceLabel = $Device.label ?? $Device.addedFields.deviceName ?? $Device.value
                 if ($GroupType -eq 'Distribution List' -or $GroupType -eq 'Mail-Enabled Security') {
@@ -182,8 +186,18 @@ function Invoke-EditGroup {
                     # Intune device rows carry the Entra deviceId (azureADDeviceId) rather than the
                     # directory object id - resolve it via the devices alternate key
                     $DeviceID = $Device.value
-                    if ($Device.addedFields.azureADDeviceId) {
-                        $DeviceID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/devices(deviceId='$($Device.addedFields.azureADDeviceId)')?`$select=id" -tenantid $TenantId).id
+                    $AzureADDeviceId = $Device.addedFields.azureADDeviceId
+                    if ($AzureADDeviceId) {
+                        # Validate azureADDeviceId is a GUID before using in URL
+                        try {
+                            $ValidAzureADDeviceId = [guid]::Parse($AzureADDeviceId)
+                            $CanonicalAzureADDeviceId = $ValidAzureADDeviceId.ToString('D')
+                            $DeviceID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/devices(deviceId='$($CanonicalAzureADDeviceId)')?`$select=id" -tenantid $TenantId).id
+                        } catch {
+                            $Results.Add("Error - Invalid Azure AD device identifier for $DeviceLabel`: must be a valid GUID")
+                            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid Azure AD device identifier for $DeviceLabel" -Sev 'Error'
+                            continue
+                        }
                     }
 
                     # Validate DeviceID is a GUID
@@ -195,13 +209,16 @@ function Invoke-EditGroup {
                         continue
                     }
 
+                    # Use canonicalized GUID
+                    $CanonicalDeviceId = $ValidDeviceId.ToString('D')
+
                     $AddDeviceBody = @{
-                        '@odata.id' = ($MemberODataBindString -f $DeviceID)
+                        '@odata.id' = ($MemberODataBindString -f $CanonicalDeviceId)
                     }
                     $BulkRequests.Add(@{
-                            id      = "addDevice-$DeviceID"
+                            id      = "addDevice-$CanonicalDeviceId"
                             method  = 'POST'
-                            url     = "groups/$($GroupId)/members/`$ref"
+                            url     = "groups/$($CanonicalGroupId)/members/`$ref"
                             body    = $AddDeviceBody
                             headers = @{
                                 'Content-Type' = 'application/json'
@@ -209,7 +226,7 @@ function Invoke-EditGroup {
                         })
                     $GraphLogs.Add(@{
                             message = "Added device $DeviceLabel to $($GroupName) group"
-                            id      = "addDevice-$DeviceID"
+                            id      = "addDevice-$CanonicalDeviceId"
                         })
                 }
             } catch {
@@ -221,8 +238,8 @@ function Invoke-EditGroup {
         }
     }
 
-    $AddContacts = $UserObj.AddContact
-    if ($AddContacts) {
+    $AddContacts = @($UserObj.AddContact | Where-Object { $_ })
+    if ($AddContacts.Count -gt 0) {
         $AddContacts | ForEach-Object {
             try {
                 $Member = $_
@@ -476,20 +493,20 @@ function Invoke-EditGroup {
                 continue
             }
 
-            # Check for non-2xx status
-            if ($Response.status -notmatch '^2[0-9]+$') {
-                $Message = Get-NormalizedError -message (Get-CippExoErrorText -ErrorRecord $Response.body)
-                $Results.Add("Error - $Message")
-                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
-                continue
-            }
-
-            # Check for 400 "already exists" - treat as Info, not Error
+            # Check for 400 "already exists" first - treat as Info, not Error
             $AlreadyExists = $Response.status -eq 400 -and $Response.body.error.message -match 'already exist'
             if ($AlreadyExists) {
                 $Message = $GraphLog.message -replace '^Added member ', 'Member is already in group: '
                 $Results.Add("Info - $Message")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
+                continue
+            }
+
+            # Check for non-2xx status
+            if ($Response.status -notmatch '^2[0-9]+$') {
+                $Message = Get-NormalizedError -message (Get-CippExoErrorText -ErrorRecord $Response.body)
+                $Results.Add("Error - $Message")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Error'
                 continue
             }
 
@@ -502,7 +519,8 @@ function Invoke-EditGroup {
 
                     # Validate MemberId is a GUID before using in URL
                     try {
-                        $ValidMemberId = [guid]::Parse($MemberId)
+                        $ParsedVerifyMemberId = [guid]::Parse($MemberId)
+                        $CanonicalVerifyMemberId = $ParsedVerifyMemberId.ToString('D')
                     } catch {
                         $Message = "$($GraphLog.message) - API accepted the request but could not verify membership (invalid member ID format)"
                         $Results.Add("Warning - $Message")
@@ -511,8 +529,8 @@ function Invoke-EditGroup {
                     }
 
                     # Verify membership with bounded retry for replication delay
-                    # Use documented Graph API: GET /groups/{id}/members?$filter=id eq '{memberId}'
-                    # Reference: https://learn.microsoft.com/en-us/graph/api/group-list-members
+                    # Use direct member lookup: GET /groups/{id}/members/{mid} returns 404 if not found
+                    # Reference: https://learn.microsoft.com/en-us/graph/api/group-get-member
                     $VerifyAttempts = 0
                     $MaxAttempts = 3
                     $Verified = $false
@@ -525,18 +543,31 @@ function Invoke-EditGroup {
                         }
 
                         try {
-                            # Advanced query with $filter requires ConsistencyLevel header
-                            $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($GroupId)/members?`$filter=id eq '$($MemberId)'&`$select=id&`$count=true"
-                            $CheckResult = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true -ComplexFilter
-                            if ($CheckResult.value -and $CheckResult.value.Count -gt 0) {
+                            # Direct lookup: returns the member object if found, 404 if not
+                            # Note: New-GraphGetRequest automatically unwraps .value if present
+                            $CheckUri = "https://graph.microsoft.com/v1.0/groups/$($CanonicalGroupId)/members/$($CanonicalVerifyMemberId)?`$select=id"
+                            $CheckResult = New-GraphGetRequest -uri $CheckUri -tenantid $TenantId -AsApp $true
+                            if ($CheckResult -and $CheckResult.id) {
                                 $Verified = $true
                             }
                         } catch {
-                            # Distinguish between not-found and API errors (403, 429, 5xx)
-                            $ErrorMsg = $_.Exception.Message
+                            # Distinguish between not-found (404) and API errors (403, 429, 5xx)
+                            # Check if the exception has a StatusCode property or parse from message
                             $StatusCode = $null
-                            if ($_ -match '(\d{3})') {
-                                $StatusCode = [int]$Matches[1]
+                            
+                            # Try to get status from exception properties first
+                            if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response.StatusCode) {
+                                $StatusCode = [int]$_.Exception.Response.StatusCode
+                            } elseif ($_.Exception.PSObject.Properties['StatusCode']) {
+                                $StatusCode = [int]$_.Exception.StatusCode
+                            } else {
+                                # Parse from message as fallback
+                                $ExceptionMsg = $_.Exception.Message
+                                if ($ExceptionMsg -match 'status code[^:]*:\s*(\d{3})') {
+                                    $StatusCode = [int]$Matches[1]
+                                } elseif ($ExceptionMsg -match '(\d{3})\s*\(') {
+                                    $StatusCode = [int]$Matches[1]
+                                }
                             }
 
                             # Treat 403, 429, 5xx as "could not verify" (API unavailable)
@@ -554,8 +585,8 @@ function Invoke-EditGroup {
                         $Results.Add("Success - $Message")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Info'
                     } elseif ($CouldNotVerify) {
-                        # API error prevented verification - don't claim success
-                        $Message = "$($GraphLog.message) - could not verify membership due to API error"
+                        # API unavailability prevented verification - don't claim success
+                        $Message = "$($GraphLog.message) - could not verify membership due to API unavailability"
                         $Results.Add("Warning - $Message")
                         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Message -Sev 'Warning'
                     } else {
