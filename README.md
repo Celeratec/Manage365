@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <strong>v2</strong> (release 6.1.40) &nbsp;·&nbsp; CIPP baseline <strong>11.4.0</strong> &nbsp;·&nbsp; successor to Manage365 v1 (v5.33.0)
+  <strong>v2</strong> (release 6.1.41) &nbsp;·&nbsp; CIPP baseline <strong>11.4.0</strong> &nbsp;·&nbsp; successor to Manage365 v1 (v5.33.0)
 </p>
 
 ---
 
-> **Manage365 v2** is the monorepo successor to the two-repo v1 forks (`Celeratec/CIPP` + `Celeratec/CIPP-API`). Those forks are end of life. Frontend and backend live in this repository and deploy as a **single Linux container** on the [Craft](https://github.com/CyberDrain/Craft) runtime. Current release is **6.1.40** on CIPP baseline **11.4.0**. The first v2 release was **6.0.0** on CIPP baseline **10.8.5**. Production cutover has been run. Migration notes: [docs/upstream-sync/MONOREPO_MIGRATION_20260815.md](docs/upstream-sync/MONOREPO_MIGRATION_20260815.md). Cutover: [docs/upstream-sync/CUTOVER_RUNBOOK_20260815.md](docs/upstream-sync/CUTOVER_RUNBOOK_20260815.md).
+> **Manage365 v2** is the monorepo successor to the two-repo v1 forks (`Celeratec/CIPP` + `Celeratec/CIPP-API`). Those forks are end of life. Frontend and backend live in this repository and deploy as a **single Linux container** on the [Craft](https://github.com/CyberDrain/Craft) runtime. Current release is **6.1.41** on CIPP baseline **11.4.0**. The first v2 release was **6.0.0** on CIPP baseline **10.8.5**. Production cutover has been run. Migration notes: [docs/upstream-sync/MONOREPO_MIGRATION_20260815.md](docs/upstream-sync/MONOREPO_MIGRATION_20260815.md). Cutover: [docs/upstream-sync/CUTOVER_RUNBOOK_20260815.md](docs/upstream-sync/CUTOVER_RUNBOOK_20260815.md).
 >
 > Manage365 is built on top of the [CyberDrain Improved Partner Portal (CIPP)](https://cipp.app). CIPP is actively developed and may implement similar features over time. Upstream changes are merged selectively to preserve Manage365-specific UI and workflows. See [Upstream Integration](#upstream-integration) below.
 
@@ -40,6 +40,14 @@ For information about the upstream CIPP project, visit [cipp.app](https://cipp.a
 | Local: SWA CLI + Azurite + multiple function hosts | `build/docker-compose-all.yml` (Azurite + Craft on :5196) |
 
 Production cutover reuses the existing storage account and Key Vault — there is no data export/import. See the [cutover runbook](docs/upstream-sync/CUTOVER_RUNBOOK_20260815.md).
+
+## Release 6.1.41 (December 2026)
+
+**Security:** frontend yarn audit cleared to zero by pinning `minimatch` 11.0.10, `glob` 14.0.7, `cross-spawn` 7.1.2, `ws` 8.23.1, and related same-major remediations (`vite`, `undici`, `set-cookie-parser`, and others). Closes Dependabot alerts for quadratic `minimatch` compile and `glob` ignore brace expansion (#104).
+
+**Feature:** guarded Graph writes can PATCH `policies/authorizationPolicy` for `allowedToUseSSPR` with delegated auth, path hardening, and before/after readback (#103).
+
+**Fix:** Unified group member adds use POST `/members/$ref` so Graph no longer reports false success (#100). `Set-MalwareFilterPolicy` is allowed through the guarded Exchange path, with stronger After-read failure signaling and tests (#101, #102). CIPP baseline stays **11.4.0**.
 
 ## Release 6.1.40 (November 2026)
 
@@ -844,7 +852,7 @@ Manage365 tracks **two** version numbers:
 After each upstream intake, bump both and redeploy:
 
 ```powershell
-./Tools/Update-Version.ps1 -UpstreamVersion 11.4.0 -Manage365Version 6.1.40
+./Tools/Update-Version.ps1 -UpstreamVersion 11.4.0 -Manage365Version 6.1.41
 ```
 
 Then **build the container image with `APP_VERSION=<upstream baseline>` and deploy it** to the App Service container. Until redeployed, the settings page may still show old versions.
