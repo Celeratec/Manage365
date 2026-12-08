@@ -12830,17 +12830,8 @@
         },
         "parameters": [
           {
-            "name": "guid",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "state",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "string",
               "enum": [
@@ -12851,9 +12842,6 @@
               ],
               "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive)."
             }
-          },
-          {
-            "$ref": "#/components/parameters/tenantFilter"
           }
         ],
         "responses": {
@@ -12862,6 +12850,7 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/StandardResults",
                   "allOf": [
                     {
                       "$ref": "#/components/schemas/StandardResults"
