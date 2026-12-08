@@ -24,22 +24,64 @@ function Invoke-EditTransportRule {
     }
 
     if (-not (Test-CIPPTransportRuleGuardedMode -Request $Request)) {
+        $StateLower = [string]$State
+        $NormalizedState = $null
+        $Cmdlet = $null
+        
+        if ($StateLower -match '^(?i)enable$') {
+            $NormalizedState = 'Enable'
+            $Cmdlet = 'Enable-TransportRule'
+        } elseif ($StateLower -match '^(?i)enabled$') {
+            $NormalizedState = 'Enable'
+            $Cmdlet = 'Enable-TransportRule'
+        } elseif ($StateLower -match '^(?i)disable$') {
+            $NormalizedState = 'Disable'
+            $Cmdlet = 'Disable-TransportRule'
+        } elseif ($StateLower -match '^(?i)disabled$') {
+            $NormalizedState = 'Disable'
+            $Cmdlet = 'Disable-TransportRule'
+        } else {
+            $ErrorMsg = "Invalid state value '$State'. Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
+            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::BadRequest
+                    Body       = @{Results = $ErrorMsg }
+                })
+        }
+
         try {
-            $cmdlet = if ($State -eq 'enable') { 'Enable-TransportRule' } else { 'Disable-TransportRule' }
-            $null = New-ExoRequest -tenantid $TenantFilter -cmdlet $cmdlet -cmdParams $Params -UseSystemMailbox $true
-            $Result = "Set transport rule $($Identity) to $($State)"
+            $null = New-ExoRequest -tenantid $TenantFilter -cmdlet $Cmdlet -cmdParams $Params -UseSystemMailbox $true
+            $ResultingState = $null
+            try {
+                $AfterRule = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-TransportRule' -cmdParams @{ Identity = $Identity } -UseSystemMailbox $true
+                $ResultingState = $AfterRule.State
+            } catch {
+                $ResultingState = $null
+            }
+            
+            $Result = "Set transport rule $($Identity) to $($NormalizedState)d"
+            if ($null -ne $ResultingState) {
+                $Result += ". Resulting state: $ResultingState"
+            } else {
+                $Result += ". State could not be confirmed."
+            }
+            
             Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $Result -sev Info
+            $Body = @{Results = $Result }
+            if ($null -ne $ResultingState) {
+                $Body.State = $ResultingState
+            }
             $StatusCode = [HttpStatusCode]::OK
         } catch {
             $ErrorMessage = Get-CippException -Exception $_
-            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message "Failed setting transport rule $($Identity) to $($State). Error:$($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
+            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message "Failed setting transport rule $($Identity) to $($NormalizedState). Error:$($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             $Result = $ErrorMessage.NormalizedError
             $StatusCode = [HttpStatusCode]::InternalServerError
         }
 
         return ([HttpResponseContext]@{
                 StatusCode = $StatusCode
-                Body       = @{Results = $Result }
+                Body       = $Body
             })
     }
 

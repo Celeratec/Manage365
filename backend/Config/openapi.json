@@ -12805,7 +12805,14 @@
                     "type": "string"
                   },
                   "state": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": [
+                      "Enable",
+                      "Disable",
+                      "Enabled",
+                      "Disabled"
+                    ],
+                    "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive). Enabled maps to Enable; Disabled maps to Disable."
                   },
                   "tenantFilter": {
                     "type": "string"
@@ -12835,7 +12842,14 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "enum": [
+                "Enable",
+                "Disable",
+                "Enabled",
+                "Disabled"
+              ],
+              "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive)."
             }
           },
           {
@@ -12848,13 +12862,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StandardResults"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/StandardResults"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "State": {
+                          "type": "string",
+                          "description": "The resulting state of the transport rule after the operation (Enabled or Disabled), if the re-read succeeded."
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Bad request - missing required field or invalid input"
+            "description": "Bad request - missing required field, invalid state value, or rule not found. Valid state values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"

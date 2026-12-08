@@ -82,8 +82,9 @@ Describe 'Invoke-EditTransportRule legacy and guarded' {
         $Response.StatusCode | Should -Be 200
         $Response.Body.Results | Should -Match 'Set transport rule'
         $Response.Body.Status | Should -BeNullOrEmpty
+        $Response.Body.State | Should -Be 'Enabled'
         $script:ExoCalls.Cmdlet | Should -Contain 'Enable-TransportRule'
-        $script:ExoCalls.Cmdlet | Should -Not -Contain 'Get-TransportRule'
+        $script:ExoCalls.Cmdlet | Should -Contain 'Get-TransportRule'
     }
 
     It 'enforces ticket when only dryRun:false is sent' {
