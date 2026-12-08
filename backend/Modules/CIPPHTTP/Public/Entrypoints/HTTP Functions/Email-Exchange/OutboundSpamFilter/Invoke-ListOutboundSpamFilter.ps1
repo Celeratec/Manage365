@@ -11,7 +11,7 @@ Function Invoke-ListOutboundSpamFilter {
     param($Request, $TriggerMetadata)
     
     $TenantFilter = $request.Query.tenantfilter
-    $SkipCache = [bool]($request.Query.SkipCache -eq 'true')
+    $SkipCache = $request.Query.SkipCache -eq $true
 
     try {
         $CmdParams = @{}

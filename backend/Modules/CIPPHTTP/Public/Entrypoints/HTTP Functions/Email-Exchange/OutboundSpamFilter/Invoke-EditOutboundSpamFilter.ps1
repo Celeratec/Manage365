@@ -14,8 +14,8 @@ Function Invoke-EditOutboundSpamFilter {
     $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
     $PolicyIdentity = $Request.Query.policyIdentity ?? $Request.Body.policyIdentity
     $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
-    $AllowDefault = [bool]($Request.Query.allowDefault -eq 'true' -or $Request.Body.allowDefault -eq $true)
-    $DryRun = [bool]($Request.Query.dryRun -eq 'true' -or $Request.Body.dryRun -eq $true)
+    $AllowDefault = ($Request.Query.allowDefault ?? $Request.Body.allowDefault) -eq $true
+    $DryRun = ($Request.Query.dryRun ?? $Request.Body.dryRun) -eq $true
 
     if (-not $PolicyIdentity -and -not $RuleIdentity) {
         return ([HttpResponseContext]@{

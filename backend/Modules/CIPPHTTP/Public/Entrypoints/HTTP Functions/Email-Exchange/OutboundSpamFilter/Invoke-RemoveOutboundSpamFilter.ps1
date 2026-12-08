@@ -14,7 +14,7 @@ Function Invoke-RemoveOutboundSpamFilter {
     $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
     $PolicyIdentity = $Request.Query.policyIdentity ?? $Request.Body.policyIdentity
     $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
-    $DryRun = [bool]($Request.Query.dryRun -eq 'true' -or $Request.Body.dryRun -eq $true)
+    $DryRun = ($Request.Query.dryRun ?? $Request.Body.dryRun) -eq $true
 
     if (-not $PolicyIdentity -and -not $RuleIdentity) {
         return ([HttpResponseContext]@{

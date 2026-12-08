@@ -14,8 +14,8 @@ Function Invoke-ToggleOutboundSpamFilterRule {
     $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
     $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
     $State = $Request.Query.state ?? $Request.Body.state
-    $AllowDefault = [bool]($Request.Query.allowDefault -eq 'true' -or $Request.Body.allowDefault -eq $true)
-    $DryRun = [bool]($Request.Query.dryRun -eq 'true' -or $Request.Body.dryRun -eq $true)
+    $AllowDefault = ($Request.Query.allowDefault ?? $Request.Body.allowDefault) -eq $true
+    $DryRun = ($Request.Query.dryRun ?? $Request.Body.dryRun) -eq $true
 
     if (-not $RuleIdentity) {
         return ([HttpResponseContext]@{
