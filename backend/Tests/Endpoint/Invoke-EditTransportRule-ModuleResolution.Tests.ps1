@@ -23,4 +23,27 @@ Describe 'Invoke-EditTransportRule function resolution' {
             $Command.CommandType | Should -Be 'Function'
         }
     }
+
+    It 'Merge-CIPPTransportRuleGuardedRequestBody actually merges query to body' {
+        $TestRequest = [pscustomobject]@{
+            Query = @{
+                ticketNumber = '1234567'
+                dryRun = 'true'
+                tenantFilter = 'test.onmicrosoft.com'
+            }
+            Body = [pscustomobject]@{
+                guid = '11111111-1111-1111-1111-111111111111'
+                state = 'Enable'
+            }
+        }
+        
+        $Result = Merge-CIPPTransportRuleGuardedRequestBody -Request $TestRequest
+        $Result | Should -Not -BeNullOrEmpty
+        $Result.Body | Should -Not -BeNullOrEmpty
+        $Result.Body.ticketNumber | Should -Be '1234567'
+        $Result.Body.dryRun | Should -Be 'true'
+        $Result.Body.tenantFilter | Should -Be 'test.onmicrosoft.com'
+        $Result.Body.guid | Should -Be '11111111-1111-1111-1111-111111111111'
+        $Result.Body.state | Should -Be 'Enable'
+    }
 }

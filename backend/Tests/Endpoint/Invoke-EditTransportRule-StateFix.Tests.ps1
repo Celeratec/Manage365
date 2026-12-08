@@ -366,7 +366,7 @@ Describe 'Invoke-EditTransportRule state normalization fixes' {
         $script:ExoCalls.Count | Should -Be 0
     }
 
-    It 'rejects state with trailing newline' {
+    It 'accepts state with trailing newline (trimmed)' {
         $Request = [pscustomobject]@{
             Params  = @{ CIPPEndpoint = 'EditTransportRule' }
             Headers = @{}
@@ -374,12 +374,11 @@ Describe 'Invoke-EditTransportRule state normalization fixes' {
             Body    = $null
         }
         $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
-        $Response.StatusCode | Should -Be 400
-        $Response.Body.Results | Should -Match 'whitespace'
-        $script:ExoCalls.Count | Should -Be 0
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
     }
 
-    It 'rejects state with leading whitespace' {
+    It 'accepts state with leading whitespace (trimmed)' {
         $Request = [pscustomobject]@{
             Params  = @{ CIPPEndpoint = 'EditTransportRule' }
             Headers = @{}
@@ -387,9 +386,8 @@ Describe 'Invoke-EditTransportRule state normalization fixes' {
             Body    = $null
         }
         $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
-        $Response.StatusCode | Should -Be 400
-        $Response.Body.Results | Should -Match 'whitespace'
-        $script:ExoCalls.Count | Should -Be 0
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
     }
 
     It 'does not echo raw state value in 400 error' {
@@ -638,5 +636,100 @@ Describe 'Invoke-EditTransportRule state normalization fixes' {
         $Response.StatusCode | Should -Be 200
         $Response.Body.Status | Should -Be 'DryRun'
         Should -Invoke Add-CIPPGuardedWriteAudit -Times 1
+    }
+
+    It 'accepts string "true" and runs Enable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = 'true' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
+    }
+
+    It 'accepts string "false" and runs Disable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = 'false' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Disable-TransportRule'
+    }
+
+    It 'accepts string "1" and runs Enable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = '1' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
+    }
+
+    It 'accepts string "0" and runs Disable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = '0' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Disable-TransportRule'
+    }
+
+    It 'accepts {value=Enabled} object and runs Enable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = @{value='Enabled'} }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
+    }
+
+    It 'accepts " enabled " with whitespace and runs Enable-TransportRule' {
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = ' enabled ' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $script:ExoCalls[0].Cmdlet | Should -Be 'Enable-TransportRule'
+    }
+
+    It 'write failure returns 500 with error message in body' {
+        Mock New-ExoRequest {
+            $script:ExoCalls.Add([pscustomobject]@{ cmdlet = $cmdlet; cmdParams = $cmdParams }) | Out-Null
+            if ($cmdlet -eq 'Enable-TransportRule') {
+                throw 'Simulated Exchange write failure'
+            }
+            if ($cmdlet -eq 'Get-TransportRule') {
+                return [pscustomobject]@{ State = 'Disabled' }
+            }
+        }
+        
+        $Request = [pscustomobject]@{
+            Params  = @{ CIPPEndpoint = 'EditTransportRule' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'contoso.onmicrosoft.com'; guid = '11111111-1111-1111-1111-111111111111'; state = 'enable' }
+            Body    = $null
+        }
+        $Response = Invoke-EditTransportRule -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 500
+        $Response.Body | Should -Not -BeNullOrEmpty
+        $Response.Body.Results | Should -Match 'Simulated Exchange write failure'
     }
 }

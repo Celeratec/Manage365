@@ -7,31 +7,62 @@
             "state": {
               "type": "string",
               "enum": [
+                "enable",
                 "Enable",
-                "Disable",
+                "enabled",
                 "Enabled",
-                "Disabled"
+                "disable",
+                "Disable",
+                "disabled",
+                "Disabled",
+                "true",
+                "false",
+                "1",
+                "0"
               ],
-              "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive). Enabled maps to Enable; Disabled maps to Disable."
+              "description": "The desired state of the transport rule. Accepts enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive, whitespace trimmed)."
             }
           }
         }
       }
     }
   },
-  "parameters": {
-    "state": {
+  "parameters": [
+    {
+      "name": "guid",
+      "in": "query",
+      "required": false,
       "schema": {
-        "enum": [
-          "Enable",
-          "Disable",
-          "Enabled",
-          "Disabled"
-        ],
-        "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive)."
+        "type": "string"
       }
+    },
+    {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "Enable",
+          "enabled",
+          "Enabled",
+          "disable",
+          "Disable",
+          "disabled",
+          "Disabled",
+          "true",
+          "false",
+          "1",
+          "0"
+        ],
+        "description": "The desired state of the transport rule. Accepts enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive)."
+      }
+    },
+    {
+      "$ref": "#/components/parameters/tenantFilter"
     }
-  },
+  ],
   "responses": {
     "200": {
       "content": {
@@ -61,7 +92,7 @@
       }
     },
     "400": {
-      "description": "Bad request - missing required field, invalid state value, or rule not found. Valid state values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
+      "description": "Bad request - missing required field or invalid state value. Valid state values are: enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive, whitespace trimmed)."
     }
   }
 }

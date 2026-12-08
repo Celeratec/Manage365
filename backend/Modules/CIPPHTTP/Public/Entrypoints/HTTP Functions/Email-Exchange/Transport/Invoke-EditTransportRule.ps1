@@ -24,38 +24,56 @@ function Invoke-EditTransportRule {
     }
 
     if (-not (Test-CIPPTransportRuleGuardedMode -Request $Request)) {
-        $StateTrimmed = [string]$State
-        if ($StateTrimmed -ne $StateTrimmed.Trim()) {
-            $ErrorMsg = "Invalid state value (contains leading or trailing whitespace). Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
-            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
-            return ([HttpResponseContext]@{
-                    StatusCode = [HttpStatusCode]::BadRequest
-                    Body       = @{Results = $ErrorMsg }
-                })
-        }
-        $StateLower = $StateTrimmed.ToLower()
+        $RawState = $State
+        $NormalizedValue = if ($RawState -is [hashtable] -or $RawState -is [PSCustomObject]) {
+            if ($null -ne $RawState.value) { "$($RawState.value)" } else { "$RawState" }
+        } else { "$RawState" }
+        
+        $StateTrimmed = $NormalizedValue.Trim()
         $NormalizedState = $null
         $Cmdlet = $null
         
-        if ($StateLower -eq 'enable') {
-            $NormalizedState = 'Enable'
-            $Cmdlet = 'Enable-TransportRule'
-        } elseif ($StateLower -eq 'enabled') {
-            $NormalizedState = 'Enable'
-            $Cmdlet = 'Enable-TransportRule'
-        } elseif ($StateLower -eq 'disable') {
-            $NormalizedState = 'Disable'
-            $Cmdlet = 'Disable-TransportRule'
-        } elseif ($StateLower -eq 'disabled') {
-            $NormalizedState = 'Disable'
-            $Cmdlet = 'Disable-TransportRule'
-        } else {
-            $ErrorMsg = "Invalid state value. Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
-            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
-            return ([HttpResponseContext]@{
-                    StatusCode = [HttpStatusCode]::BadRequest
-                    Body       = @{Results = $ErrorMsg }
-                })
+        switch -Regex ($StateTrimmed) {
+            '^(?i)enable$' {
+                $NormalizedState = 'Enable'
+                $Cmdlet = 'Enable-TransportRule'
+            }
+            '^(?i)enabled$' {
+                $NormalizedState = 'Enable'
+                $Cmdlet = 'Enable-TransportRule'
+            }
+            '^(?i)true$' {
+                $NormalizedState = 'Enable'
+                $Cmdlet = 'Enable-TransportRule'
+            }
+            '^(?i)1$' {
+                $NormalizedState = 'Enable'
+                $Cmdlet = 'Enable-TransportRule'
+            }
+            '^(?i)disable$' {
+                $NormalizedState = 'Disable'
+                $Cmdlet = 'Disable-TransportRule'
+            }
+            '^(?i)disabled$' {
+                $NormalizedState = 'Disable'
+                $Cmdlet = 'Disable-TransportRule'
+            }
+            '^(?i)false$' {
+                $NormalizedState = 'Disable'
+                $Cmdlet = 'Disable-TransportRule'
+            }
+            '^(?i)0$' {
+                $NormalizedState = 'Disable'
+                $Cmdlet = 'Disable-TransportRule'
+            }
+            default {
+                $ErrorMsg = "Invalid state value. Accepted values are: enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive, whitespace trimmed)."
+                Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::BadRequest
+                        Body       = @{Results = $ErrorMsg }
+                    })
+            }
         }
 
         try {
