@@ -5313,9 +5313,9 @@
         "tags": [
           "Email-Exchange > OutboundSpamFilter"
         ],
-        "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation and cleanup.",
+        "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation, cleanup, ticket gate, and audit.",
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -5343,7 +5343,10 @@
                     "type": "string"
                   },
                   "Name": {
-                    "type": "string"
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "NotifyOutboundSpam": {
                     "type": "boolean"
@@ -5369,7 +5372,13 @@
                   "SenderDomainIs": {
                     "type": "string"
                   }
-                }
+                },
+                "required": [
+                  "Name"
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
@@ -10903,7 +10912,7 @@
         "tags": [
           "Email-Exchange > OutboundSpamFilter"
         ],
-        "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection.",
+        "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
           "required": true,
           "content": {
@@ -10925,9 +10934,6 @@
                   },
                   "BccSuspiciousOutboundMail": {
                     "type": "boolean"
-                  },
-                  "dryRun": {
-                    "type": "string"
                   },
                   "Enabled": {
                     "type": "boolean"
@@ -10971,7 +10977,10 @@
                 },
                 "required": [
                   "tenantFilter"
-                ]
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
@@ -10986,19 +10995,14 @@
             }
           },
           {
-            "name": "dryRun",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "policyIdentity",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           {
@@ -87973,7 +87977,7 @@
         "tags": [
           "Email-Exchange > OutboundSpamFilter"
         ],
-        "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection. Removes rule first, then policy.",
+        "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection, ticket gate, and audit. Removes rule first, then policy.",
         "requestBody": {
           "required": true,
           "content": {
@@ -87981,9 +87985,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "dryRun": {
-                    "type": "string"
-                  },
                   "policyIdentity": {
                     "type": "string"
                   },
@@ -87996,20 +87997,15 @@
                 },
                 "required": [
                   "tenantFilter"
-                ]
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
         },
         "parameters": [
-          {
-            "name": "dryRun",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "name": "policyIdentity",
             "in": "query",
@@ -90105,7 +90101,7 @@
         "tags": [
           "Email-Exchange > OutboundSpamFilter"
         ],
-        "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection.",
+        "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
           "required": true,
           "content": {
@@ -90114,9 +90110,6 @@
                 "type": "object",
                 "properties": {
                   "allowDefault": {
-                    "type": "string"
-                  },
-                  "dryRun": {
                     "type": "string"
                   },
                   "ruleIdentity": {
@@ -90131,7 +90124,10 @@
                 },
                 "required": [
                   "tenantFilter"
-                ]
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
@@ -90139,14 +90135,6 @@
         "parameters": [
           {
             "name": "allowDefault",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "dryRun",
             "in": "query",
             "required": false,
             "schema": {

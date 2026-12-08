@@ -1,6 +1,7 @@
 BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $ModulePath = Join-Path $RepoRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Email-Exchange/OutboundSpamFilter'
+    $ValidatorPath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Validators'
     
     class HttpResponseContext {
         [int]$StatusCode
@@ -20,12 +21,33 @@ BeforeAll {
     function Get-Tenants { param($IncludeErrors) }
     function Test-CippAccess { param($Request, [switch]$TenantList) }
     function Get-CippBulkStatusCode { param($Total, $Failed) }
+    function Get-CIPPFeatureFlag { param($Id) }
+    function Test-CIPPGuardedTenantWritesEnabled { }
+    function Test-CIPPGuardedWriteRequest { param($Request, [switch]$IsWrite, [switch]$DefaultDryRun) }
+    function Add-CIPPGuardedWriteAudit { param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $After, $DryRun, $Result) }
+    function Test-CIPPOutboundSpamFilterInput { param($Identity, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
     
+    . (Join-Path $ValidatorPath 'Test-CIPPOutboundSpamFilterInput.ps1')
     . (Join-Path $ModulePath 'Invoke-ListOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-AddOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-EditOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-RemoveOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-ToggleOutboundSpamFilterRule.ps1')
+    
+    Mock Get-CIPPFeatureFlag { [PSCustomObject]@{ Enabled = $true } }
+    Mock Test-CIPPGuardedTenantWritesEnabled { $true }
+    Mock Test-CIPPGuardedWriteRequest {
+        [PSCustomObject]@{
+            Ok = $true
+            Tenant = 'tenant.onmicrosoft.com'
+            Ticket = '123456'
+            Caller = 'test@example.com'
+            WhatIf = $false
+            StatusCode = 200
+        }
+    }
+    Mock Add-CIPPGuardedWriteAudit { 'audit-id-123' }
+    Mock Test-CIPPOutboundSpamFilterInput { [PSCustomObject]@{ Ok = $true } }
 }
 
 Describe 'Invoke-AddOutboundSpamFilter' {
