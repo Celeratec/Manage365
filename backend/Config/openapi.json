@@ -52,6 +52,9 @@
       "name": "Email-Exchange > Administration > Mailbox Retention"
     },
     {
+      "name": "Email-Exchange > OutboundSpamFilter"
+    },
+    {
       "name": "Email-Exchange > Reports"
     },
     {
@@ -5301,6 +5304,110 @@
         "x-cipp-reads-via": [
           "Get-CIPPOfficeAppBody"
         ]
+      }
+    },
+    "/api/AddOutboundSpamFilter": {
+      "post": {
+        "summary": "AddOutboundSpamFilter",
+        "operationId": "AddOutboundSpamFilter",
+        "tags": [
+          "Email-Exchange > OutboundSpamFilter"
+        ],
+        "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation and cleanup.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ActionWhenThresholdReached": {
+                    "type": "string"
+                  },
+                  "AutoForwardingMode": {
+                    "type": "string"
+                  },
+                  "BccSuspiciousOutboundAdditionalRecipients": {
+                    "type": "string"
+                  },
+                  "BccSuspiciousOutboundMail": {
+                    "type": "boolean"
+                  },
+                  "Enabled": {
+                    "type": "boolean"
+                  },
+                  "From": {
+                    "type": "string"
+                  },
+                  "FromMemberOf": {
+                    "type": "string"
+                  },
+                  "Name": {
+                    "type": "string"
+                  },
+                  "NotifyOutboundSpam": {
+                    "type": "boolean"
+                  },
+                  "NotifyOutboundSpamRecipients": {
+                    "type": "string"
+                  },
+                  "Priority": {
+                    "type": "integer"
+                  },
+                  "RecipientLimitExternalPerHour": {
+                    "type": "string"
+                  },
+                  "RecipientLimitInternalPerHour": {
+                    "type": "string"
+                  },
+                  "RecipientLimitPerDay": {
+                    "type": "string"
+                  },
+                  "selectedTenants": {
+                    "type": "string"
+                  },
+                  "SenderDomainIs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "207": {
+            "description": "Partial success - some items failed; per-item results are in the body"
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
+        "x-cipp-any-tenant": true
       }
     },
     "/api/AddPIMRoleSettingsTemplate": {
@@ -10770,6 +10877,155 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+      }
+    },
+    "/api/EditOutboundSpamFilter": {
+      "post": {
+        "summary": "EditOutboundSpamFilter",
+        "operationId": "EditOutboundSpamFilter",
+        "tags": [
+          "Email-Exchange > OutboundSpamFilter"
+        ],
+        "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ActionWhenThresholdReached": {
+                    "type": "string"
+                  },
+                  "allowDefault": {
+                    "type": "string"
+                  },
+                  "AutoForwardingMode": {
+                    "type": "string"
+                  },
+                  "BccSuspiciousOutboundAdditionalRecipients": {
+                    "type": "string"
+                  },
+                  "BccSuspiciousOutboundMail": {
+                    "type": "boolean"
+                  },
+                  "dryRun": {
+                    "type": "string"
+                  },
+                  "Enabled": {
+                    "type": "boolean"
+                  },
+                  "From": {
+                    "type": "string"
+                  },
+                  "FromMemberOf": {
+                    "type": "string"
+                  },
+                  "NotifyOutboundSpam": {
+                    "type": "boolean"
+                  },
+                  "NotifyOutboundSpamRecipients": {
+                    "type": "string"
+                  },
+                  "policyIdentity": {
+                    "type": "string"
+                  },
+                  "Priority": {
+                    "type": "integer"
+                  },
+                  "RecipientLimitExternalPerHour": {
+                    "type": "string"
+                  },
+                  "RecipientLimitInternalPerHour": {
+                    "type": "string"
+                  },
+                  "RecipientLimitPerDay": {
+                    "type": "string"
+                  },
+                  "ruleIdentity": {
+                    "type": "string"
+                  },
+                  "SenderDomainIs": {
+                    "type": "string"
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "allowDefault",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyIdentity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleIdentity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
@@ -72919,6 +73175,77 @@
         "x-cipp-role": "CIPP.Core.Read"
       }
     },
+    "/api/ListOutboundSpamFilter": {
+      "get": {
+        "summary": "ListOutboundSpamFilter",
+        "operationId": "ListOutboundSpamFilter",
+        "tags": [
+          "Email-Exchange > OutboundSpamFilter"
+        ],
+        "description": "Lists hosted outbound spam filter policies joined with their rules in Exchange Online Protection.",
+        "parameters": [
+          {
+            "name": "SkipCache",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                    "properties": {
+                      "RuleEnabled": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "RuleGuid": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "RuleName": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "RulePriority": {
+                        "x-cipp-field-source": "backend"
+                      },
+                      "RuleState": {
+                        "x-cipp-field-source": "backend"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.Read"
+      }
+    },
     "/api/ListPartnerRelationships": {
       "get": {
         "summary": "ListPartnerRelationships",
@@ -87639,6 +87966,102 @@
         "x-cipp-role": "Identity.Role.ReadWrite"
       }
     },
+    "/api/RemoveOutboundSpamFilter": {
+      "post": {
+        "summary": "RemoveOutboundSpamFilter",
+        "operationId": "RemoveOutboundSpamFilter",
+        "tags": [
+          "Email-Exchange > OutboundSpamFilter"
+        ],
+        "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection. Removes rule first, then policy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dryRun": {
+                    "type": "string"
+                  },
+                  "policyIdentity": {
+                    "type": "string"
+                  },
+                  "ruleIdentity": {
+                    "type": "string"
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "policyIdentity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleIdentity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+      }
+    },
     "/api/RemovePIMRoleSettingsTemplate": {
       "post": {
         "summary": "Delete a PIM role settings template.",
@@ -88729,524 +89152,6 @@
         "x-cipp-role": "Exchange.Spamfilter.ReadWrite"
       }
     },
-    "/api/ListOutboundSpamFilter": {
-      "get": {
-        "summary": "ListOutboundSpamFilter",
-        "operationId": "ListOutboundSpamFilter",
-        "tags": [
-          "Email-Exchange > Spamfilter"
-        ],
-        "description": "Lists hosted outbound spam filter policies joined with their rules in Exchange Online Protection.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/tenantFilter"
-          },
-          {
-            "name": "SkipCache",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Set to 'true' to bypass cache and force a fresh read from Exchange Online"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "Name": {
-                        "type": "string"
-                      },
-                      "Identity": {
-                        "type": "string"
-                      },
-                      "Guid": {
-                        "type": "string"
-                      },
-                      "IsDefault": {
-                        "type": "boolean"
-                      },
-                      "AutoForwardingMode": {
-                        "type": "string"
-                      },
-                      "RuleName": {
-                        "type": "string"
-                      },
-                      "RuleState": {
-                        "type": "string"
-                      },
-                      "RuleEnabled": {
-                        "type": "boolean"
-                      },
-                      "RulePriority": {
-                        "type": "integer"
-                      },
-                      "RuleGuid": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.Read"
-      }
-    },
-    "/api/AddOutboundSpamFilter": {
-      "post": {
-        "summary": "AddOutboundSpamFilter",
-        "operationId": "AddOutboundSpamFilter",
-        "tags": [
-          "Email-Exchange > Spamfilter"
-        ],
-        "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation and cleanup.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "Name": {
-                    "type": "string",
-                    "description": "Policy and rule name (required)"
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string",
-                    "enum": ["Automatic", "On", "Off"],
-                    "description": "Auto-forwarding mode: Automatic, On, or Off"
-                  },
-                  "RecipientLimitExternalPerHour": {
-                    "type": "integer"
-                  },
-                  "RecipientLimitInternalPerHour": {
-                    "type": "integer"
-                  },
-                  "RecipientLimitPerDay": {
-                    "type": "integer"
-                  },
-                  "ActionWhenThresholdReached": {
-                    "type": "string",
-                    "enum": ["Alert", "BlockUser", "BlockUserForToday"]
-                  },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
-                  },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "From": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "Rule scope: specific senders"
-                  },
-                  "SenderDomainIs": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "Rule scope: sender domains"
-                  },
-                  "FromMemberOf": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    },
-                    "description": "Rule scope: group membership"
-                  },
-                  "Priority": {
-                    "type": "integer",
-                    "description": "Rule priority"
-                  },
-                  "Enabled": {
-                    "type": "boolean",
-                    "description": "Rule enabled state (defaults to true)"
-                  },
-                  "selectedTenants": {
-                    "type": "string"
-                  }
-                },
-                "required": ["Name"]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StandardResults"
-                }
-              }
-            }
-          },
-          "207": {
-            "description": "Partial success - some items failed; per-item results are in the body"
-          },
-          "400": {
-            "description": "Bad request - missing required field or invalid input"
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
-        "x-cipp-any-tenant": true
-      }
-    },
-    "/api/EditOutboundSpamFilter": {
-      "post": {
-        "summary": "EditOutboundSpamFilter",
-        "operationId": "EditOutboundSpamFilter",
-        "tags": [
-          "Email-Exchange > Spamfilter"
-        ],
-        "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "tenantFilter": {
-                    "type": "string"
-                  },
-                  "policyIdentity": {
-                    "type": "string",
-                    "description": "Policy Identity to edit"
-                  },
-                  "ruleIdentity": {
-                    "type": "string",
-                    "description": "Rule Identity to edit"
-                  },
-                  "allowDefault": {
-                    "type": "boolean",
-                    "description": "Required to edit Default policy"
-                  },
-                  "dryRun": {
-                    "type": "boolean",
-                    "description": "Perform validation only without making changes"
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string",
-                    "enum": ["Automatic", "On", "Off"]
-                  },
-                  "RecipientLimitExternalPerHour": {
-                    "type": "integer"
-                  },
-                  "RecipientLimitInternalPerHour": {
-                    "type": "integer"
-                  },
-                  "RecipientLimitPerDay": {
-                    "type": "integer"
-                  },
-                  "ActionWhenThresholdReached": {
-                    "type": "string",
-                    "enum": ["Alert", "BlockUser", "BlockUserForToday"]
-                  },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
-                  },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "From": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "SenderDomainIs": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "FromMemberOf": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "Priority": {
-                    "type": "integer"
-                  },
-                  "Enabled": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "Results": {
-                      "type": "string"
-                    },
-                    "WhatIfPlan": {
-                      "type": "array"
-                    },
-                    "DryRun": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "403": {
-            "description": "Forbidden - requires allowDefault for Default policy"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
-      }
-    },
-    "/api/RemoveOutboundSpamFilter": {
-      "post": {
-        "summary": "RemoveOutboundSpamFilter",
-        "operationId": "RemoveOutboundSpamFilter",
-        "tags": [
-          "Email-Exchange > Spamfilter"
-        ],
-        "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection. Removes rule first, then policy.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "tenantFilter": {
-                    "type": "string"
-                  },
-                  "policyIdentity": {
-                    "type": "string",
-                    "description": "Policy Identity to remove"
-                  },
-                  "ruleIdentity": {
-                    "type": "string",
-                    "description": "Rule Identity to remove"
-                  },
-                  "dryRun": {
-                    "type": "boolean",
-                    "description": "Perform validation only without making changes"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "Results": {
-                      "type": "string"
-                    },
-                    "WhatIfPlan": {
-                      "type": "array"
-                    },
-                    "DryRun": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "403": {
-            "description": "Forbidden - Default policy cannot be removed"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
-      }
-    },
-    "/api/ToggleOutboundSpamFilterRule": {
-      "post": {
-        "summary": "ToggleOutboundSpamFilterRule",
-        "operationId": "ToggleOutboundSpamFilterRule",
-        "tags": [
-          "Email-Exchange > Spamfilter"
-        ],
-        "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection.",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "tenantFilter": {
-                    "type": "string"
-                  },
-                  "ruleIdentity": {
-                    "type": "string",
-                    "description": "Rule Identity to enable/disable (required)"
-                  },
-                  "state": {
-                    "type": "string",
-                    "enum": ["enable", "disable"],
-                    "description": "Target state: enable or disable (required)"
-                  },
-                  "allowDefault": {
-                    "type": "boolean",
-                    "description": "Required to disable Default policy rules"
-                  },
-                  "dryRun": {
-                    "type": "boolean",
-                    "description": "Perform validation only without making changes"
-                  }
-                },
-                "required": ["ruleIdentity", "state"]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "Results": {
-                      "type": "string"
-                    },
-                    "WhatIfPlan": {
-                      "type": "array"
-                    },
-                    "DryRun": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request"
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "403": {
-            "description": "Forbidden - requires allowDefault for Default policy rules"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
-      }
-    },
     "/api/RemoveStandard": {
       "post": {
         "summary": "RemoveStandard",
@@ -90191,6 +90096,113 @@
           }
         ],
         "x-cipp-role": "Tenant.Administration.ReadWrite"
+      }
+    },
+    "/api/ToggleOutboundSpamFilterRule": {
+      "post": {
+        "summary": "ToggleOutboundSpamFilterRule",
+        "operationId": "ToggleOutboundSpamFilterRule",
+        "tags": [
+          "Email-Exchange > OutboundSpamFilter"
+        ],
+        "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allowDefault": {
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "type": "string"
+                  },
+                  "ruleIdentity": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "allowDefault",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ruleIdentity",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
       }
     }
   }
