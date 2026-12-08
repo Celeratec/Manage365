@@ -18,7 +18,7 @@ BeforeAll {
     function Write-LogMessage { param($headers, $API, $tenant, $message, $sev, $LogData) }
     function Get-NormalizedError { param($Message) }
     function Get-CippException { param($Exception) }
-    function Get-Tenants { param($IncludeErrors) }
+    function Get-Tenants { [CmdletBinding()]param([switch]$IncludeErrors) }
     function Test-CippAccess { param($Request, [switch]$TenantList) }
     function Get-CippBulkStatusCode { param($Total, $Failed) }
     function Get-CIPPFeatureFlag { param($Id) }
@@ -37,17 +37,23 @@ BeforeAll {
     Mock Get-CIPPFeatureFlag { [PSCustomObject]@{ Enabled = $true } }
     Mock Test-CIPPGuardedTenantWritesEnabled { $true }
     Mock Test-CIPPGuardedWriteRequest {
+        $IsDryRun = $false
+        if ($Request.Body.dryRun -ne $null) {
+            $IsDryRun = "$($Request.Body.dryRun)" -in @('true', 'True', '1')
+        }
         [PSCustomObject]@{
             Ok = $true
-            Tenant = 'tenant.onmicrosoft.com'
+            Tenant = $Request.Body.tenantFilter ?? 'tenant.onmicrosoft.com'
             Ticket = '123456'
             Caller = 'test@example.com'
-            WhatIf = $false
+            WhatIf = $IsDryRun
             StatusCode = 200
         }
     }
     Mock Add-CIPPGuardedWriteAudit { 'audit-id-123' }
     Mock Test-CIPPOutboundSpamFilterInput { [PSCustomObject]@{ Ok = $true } }
+    Mock Get-Tenants { @() }
+    Mock Test-CippAccess { param($Request, [switch]$TenantList) if ($TenantList) { 'AllTenants' } }
 }
 
 Describe 'Invoke-AddOutboundSpamFilter' {
@@ -174,6 +180,7 @@ Describe 'Invoke-AddOutboundSpamFilter' {
             Body = @{
                 Name = 'TestPolicy'
                 AutoForwardingMode = 'On'
+                allowExternalForwarding = $true
                 From = @('user@domain.com')
                 Priority = 0
                 Enabled = $true
@@ -267,6 +274,8 @@ Describe 'Invoke-EditOutboundSpamFilter' {
         $Result.Body.DryRun | Should -Be $true
         $Result.Body.WhatIfPlan.Count | Should -BeGreaterThan 0
         $Result.Body.Results | Should -Match 'Dry run completed'
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy' } -Times 0
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterRule' } -Times 0
     }
 
     It 'rejects request with no parameters to update' {
@@ -343,6 +352,8 @@ Describe 'Invoke-RemoveOutboundSpamFilter' {
         $Result.StatusCode | Should -Be 200
         $Result.Body.DryRun | Should -Be $true
         $Result.Body.WhatIfPlan.Count | Should -BeGreaterThan 0
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Remove-HostedOutboundSpamFilterRule' } -Times 0
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Remove-HostedOutboundSpamFilterPolicy' } -Times 0
     }
 
     It 'removes rule before policy' {
@@ -467,6 +478,485 @@ Describe 'Invoke-ToggleOutboundSpamFilterRule' {
         $Result.StatusCode | Should -Be 200
         $Result.Body.DryRun | Should -Be $true
         $Result.Body.WhatIfPlan[0].Cmdlet | Should -Be 'Enable-HostedOutboundSpamFilterRule'
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Enable-HostedOutboundSpamFilterRule' } -Times 0
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Disable-HostedOutboundSpamFilterRule' } -Times 0
+    }
+}
+
+Describe 'Invoke-EditOutboundSpamFilter - Enum Validation' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+        }
+    }
+
+    It 'rejects invalid AutoForwardingMode enum value' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Invalid'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Match 'AutoForwardingMode must be'
+    }
+
+    It 'rejects invalid ActionWhenThresholdReached enum value' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                ActionWhenThresholdReached = 'Invalid'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Match 'ActionWhenThresholdReached must be'
+    }
+}
+
+Describe 'Invoke-AddOutboundSpamFilter - AnyTenant/Tenant Narrowing' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock Get-Tenants {
+            @(
+                @{ defaultDomainName = 'tenant1.onmicrosoft.com'; customerId = '11111111-1111-1111-1111-111111111111' }
+                @{ defaultDomainName = 'tenant2.onmicrosoft.com'; customerId = '22222222-2222-2222-2222-222222222222' }
+                @{ defaultDomainName = 'tenant3.onmicrosoft.com'; customerId = '33333333-3333-3333-3333-333333333333' }
+            )
+        }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterPolicy') {
+                return [PSCustomObject]@{ Identity = 'TestPolicy'; Guid = '12345-67890'; Name = $cmdParams.Name }
+            }
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterRule') {
+                return [PSCustomObject]@{ Identity = 'TestRule'; Guid = 'abcde-fghij'; Name = $cmdParams.Name }
+            }
+        }
+    }
+
+    It 'narrows tenant list when Test-CippAccess returns restricted list' {
+        Mock Test-CippAccess {
+            param($Request, [switch]$TenantList)
+            if ($TenantList) {
+                return @('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222')
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                Name = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+                From = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com', 'tenant2.onmicrosoft.com', 'tenant3.onmicrosoft.com') }
+            }
+        }
+        
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        Should -Invoke New-ExoRequest -ParameterFilter { $tenantid -eq 'tenant3.onmicrosoft.com' } -Times 0
+        Should -Invoke New-ExoRequest -ParameterFilter { $tenantid -eq 'tenant1.onmicrosoft.com' } -Times 2
+        Should -Invoke New-ExoRequest -ParameterFilter { $tenantid -eq 'tenant2.onmicrosoft.com' } -Times 2
+    }
+}
+
+Describe 'Success Logging' {
+    BeforeEach {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+            if ($cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy') {
+                return $null
+            }
+        }
+    }
+
+    It 'logs success message on successful edit' {
+        Mock Write-LogMessage { }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke Write-LogMessage -ParameterFilter { $sev -eq 'Info' -and $message -match 'Updated outbound spam filter' } -Times 1
+    }
+}
+
+Describe 'Resolved Identity Usage' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+    }
+
+    It 'uses resolved policy identity for Edit write operation' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'ResolvedPolicyGuid123'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+            if ($cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy') {
+                $cmdParams.Identity | Should -Be 'ResolvedPolicyGuid123'
+                return $null
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+    }
+}
+
+Describe 'ReadWrite Role Requirement' {
+    It 'Invoke-AddOutboundSpamFilter requires Exchange.SpamFilter.ReadWrite role' {
+        $FunctionPath = Join-Path $ModulePath 'Invoke-AddOutboundSpamFilter.ps1'
+        $Content = Get-Content $FunctionPath -Raw
+        $Content | Should -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
+    }
+
+    It 'Invoke-EditOutboundSpamFilter requires Exchange.SpamFilter.ReadWrite role' {
+        $FunctionPath = Join-Path $ModulePath 'Invoke-EditOutboundSpamFilter.ps1'
+        $Content = Get-Content $FunctionPath -Raw
+        $Content | Should -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
+    }
+
+    It 'Invoke-RemoveOutboundSpamFilter requires Exchange.SpamFilter.ReadWrite role' {
+        $FunctionPath = Join-Path $ModulePath 'Invoke-RemoveOutboundSpamFilter.ps1'
+        $Content = Get-Content $FunctionPath -Raw
+        $Content | Should -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
+    }
+
+    It 'Invoke-ToggleOutboundSpamFilterRule requires Exchange.SpamFilter.ReadWrite role' {
+        $FunctionPath = Join-Path $ModulePath 'Invoke-ToggleOutboundSpamFilterRule.ps1'
+        $Content = Get-Content $FunctionPath -Raw
+        $Content | Should -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
+    }
+}
+
+Describe 'Ticket Gate' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock New-ExoRequest { }
+    }
+
+    It 'rejects Edit request without ticket when ticket is required' {
+        Mock Test-CIPPGuardedWriteRequest {
+            [PSCustomObject]@{
+                Ok = $false
+                StatusCode = 400
+                Message = 'Ticket number is required'
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Match 'Ticket number is required'
+        Should -Invoke New-ExoRequest -Times 0
+    }
+}
+
+Describe 'Audit Row Written' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+        }
+    }
+
+    It 'writes audit on dry-run' {
+        Mock Add-CIPPGuardedWriteAudit { 'audit-dry-run-123' }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+                dryRun = $true
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        Should -Invoke Add-CIPPGuardedWriteAudit -ParameterFilter { $DryRun -eq $true } -Times 1
+        $Result.Body.AuditId | Should -Be 'audit-dry-run-123'
+    }
+
+    It 'writes audit on success' {
+        Mock Add-CIPPGuardedWriteAudit { 'audit-success-456' }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                AutoForwardingMode = 'Off'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        Should -Invoke Add-CIPPGuardedWriteAudit -ParameterFilter { $DryRun -eq $false -and $Result -eq 'Success' } -Times 1
+        $Result.Body.AuditId | Should -Be 'audit-success-456'
+    }
+
+    It 'writes audit on failure' {
+        Mock Add-CIPPGuardedWriteAudit { 'audit-failure-789' }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                throw 'Policy not found'
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'NonExistent'
+                AutoForwardingMode = 'Off'
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1
+        $Result.Body.AuditId | Should -Be 'audit-failure-789'
+    }
+}
+
+Describe 'Scope Widening Protection' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+    }
+
+    It 'blocks widening rule scope on policy with AutoForwardingMode On without confirm' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{
+                    Identity = 'TestRule'
+                    HostedOutboundSpamFilterPolicy = 'TestPolicy'
+                    From = @('user1@domain.com')
+                    SenderDomainIs = @()
+                    FromMemberOf = @()
+                }
+            }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{
+                    Identity = 'TestPolicy'
+                    AutoForwardingMode = 'On'
+                    Name = 'TestPolicy'
+                }
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                ruleIdentity = 'TestRule'
+                From = @('user1@domain.com', 'user2@domain.com')
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 403
+        $Result.Body.Results | Should -Match 'Widening rule scope'
+        $Result.Body.Results | Should -Match 'allowExternalForwarding'
+    }
+
+    It 'allows widening rule scope when allowExternalForwarding flag is set' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{
+                    Identity = 'TestRule'
+                    HostedOutboundSpamFilterPolicy = 'TestPolicy'
+                    From = @('user1@domain.com')
+                    SenderDomainIs = @()
+                    FromMemberOf = @()
+                }
+            }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{
+                    Identity = 'TestPolicy'
+                    AutoForwardingMode = 'On'
+                    Name = 'TestPolicy'
+                }
+            }
+            if ($cmdlet -eq 'Set-HostedOutboundSpamFilterRule') {
+                return $null
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                ruleIdentity = 'TestRule'
+                From = @('user1@domain.com', 'user2@domain.com')
+                allowExternalForwarding = $true
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+    }
+
+    It 'allows narrowing rule scope without confirm flag' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{
+                    Identity = 'TestRule'
+                    HostedOutboundSpamFilterPolicy = 'TestPolicy'
+                    From = @('user1@domain.com', 'user2@domain.com')
+                    SenderDomainIs = @()
+                    FromMemberOf = @()
+                }
+            }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{
+                    Identity = 'TestPolicy'
+                    AutoForwardingMode = 'On'
+                    Name = 'TestPolicy'
+                }
+            }
+            if ($cmdlet -eq 'Set-HostedOutboundSpamFilterRule') {
+                return $null
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                ruleIdentity = 'TestRule'
+                From = @('user1@domain.com')
+            }
+        }
+        
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+    }
+}
+
+Describe 'External Forwarding Confirmation' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock Get-Tenants { param([switch]$IncludeErrors) @() }
+    }
+
+    It 'requires allowExternalForwarding for AutoForwardingMode On' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                Name = 'TestPolicy'
+                AutoForwardingMode = 'On'
+                From = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+            }
+        }
+        
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 207
+        $Result.Body.Results[0] | Should -Match 'Explicit confirmation required via allowExternalForwarding'
+        $Result.Body.Results[0] | Should -Match 'AutoForwardingMode'
+    }
+
+    It 'requires allowExternalForwarding for AutoForwardingMode Automatic' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                Name = 'TestPolicy'
+                AutoForwardingMode = 'Automatic'
+                From = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+            }
+        }
+        
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 207
+        $Result.Body.Results[0] | Should -Match 'Explicit confirmation required via allowExternalForwarding'
+        $Result.Body.Results[0] | Should -Match 'AutoForwardingMode'
+    }
+
+    It 'allows creation with AutoForwardingMode On when allowExternalForwarding is true' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterPolicy') {
+                return [PSCustomObject]@{ Identity = 'TestPolicy'; Guid = '12345-67890'; Name = $cmdParams.Name }
+            }
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterRule') {
+                return [PSCustomObject]@{ Identity = 'TestRule'; Guid = 'abcde-fghij'; Name = $cmdParams.Name }
+            }
+        }
+
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Body = @{
+                Name = 'TestPolicy'
+                AutoForwardingMode = 'On'
+                allowExternalForwarding = $true
+                From = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+            }
+        }
+        
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 207
+        $Result.Body.Results[0] | Should -Match 'Successfully created'
     }
 }
 
