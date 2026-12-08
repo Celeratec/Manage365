@@ -174,6 +174,65 @@ Function Invoke-EditOutboundSpamFilter {
             if ($null -ne $Request.Body.Priority) { $RuleParams.Priority = [int]$Request.Body.Priority }
             if ($null -ne $Request.Body.Enabled) { $RuleParams.Enabled = [bool]$Request.Body.Enabled }
 
+            if ($RuleParams.Count -gt 0 -and ($Request.Body.From -or $Request.Body.SenderDomainIs -or $Request.Body.FromMemberOf)) {
+                $RulePolicyName = $ExistingRule.HostedOutboundSpamFilterPolicy
+                if ($RulePolicyName) {
+                    try {
+                        $RulePolicy = New-ExoRequest -tenantid $TenantFilter -cmdlet 'Get-HostedOutboundSpamFilterPolicy' -cmdParams @{ Identity = $RulePolicyName }
+                        if ($RulePolicy.AutoForwardingMode -in @('On', 'Automatic')) {
+                            $OldFrom = @($ExistingRule.From | Where-Object { $_ })
+                            $OldSenderDomainIs = @($ExistingRule.SenderDomainIs | Where-Object { $_ })
+                            $OldFromMemberOf = @($ExistingRule.FromMemberOf | Where-Object { $_ })
+                            
+                            $NewFrom = if ($Request.Body.From) { @($Request.Body.From | Where-Object { $_ }) } else { $OldFrom }
+                            $NewSenderDomainIs = if ($Request.Body.SenderDomainIs) { @($Request.Body.SenderDomainIs | Where-Object { $_ }) } else { $OldSenderDomainIs }
+                            $NewFromMemberOf = if ($Request.Body.FromMemberOf) { @($Request.Body.FromMemberOf | Where-Object { $_ }) } else { $OldFromMemberOf }
+                            
+                            $ScopeWidened = $false
+                            foreach ($Item in $NewFrom) {
+                                if ($Item -notin $OldFrom) { $ScopeWidened = $true; break }
+                            }
+                            if (-not $ScopeWidened) {
+                                foreach ($Item in $NewSenderDomainIs) {
+                                    if ($Item -notin $OldSenderDomainIs) { $ScopeWidened = $true; break }
+                                }
+                            }
+                            if (-not $ScopeWidened) {
+                                foreach ($Item in $NewFromMemberOf) {
+                                    if ($Item -notin $OldFromMemberOf) { $ScopeWidened = $true; break }
+                                }
+                            }
+                            
+                            if ($ScopeWidened) {
+                                $AllowScopeWideningRaw = $Request.Query.allowExternalForwarding ?? $Request.Body.allowExternalForwarding
+                                $AllowScopeWidening = $false
+                                if ($null -ne $AllowScopeWideningRaw -and "$AllowScopeWideningRaw" -ne '') {
+                                    if ("$AllowScopeWideningRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
+                                        $Msg = 'allowExternalForwarding must be true or false.'
+                                        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $ModifiedRequest.Body -Before $Before -DryRun $Gate.WhatIf -Result $Msg
+                                        return ([HttpResponseContext]@{
+                                            StatusCode = [HttpStatusCode]::BadRequest
+                                            Body       = @{Results = $Msg; AuditId = $AuditId }
+                                        })
+                                    }
+                                    $AllowScopeWidening = "$AllowScopeWideningRaw" -in @('true', 'True', '1')
+                                }
+                                
+                                if (-not $AllowScopeWidening) {
+                                    $Msg = "Widening rule scope on a policy with AutoForwardingMode $($RulePolicy.AutoForwardingMode) requires explicit confirmation via allowExternalForwarding flag"
+                                    $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $ModifiedRequest.Body -Before $Before -DryRun $Gate.WhatIf -Result $Msg
+                                    return ([HttpResponseContext]@{
+                                        StatusCode = [HttpStatusCode]::Forbidden
+                                        Body       = @{Results = $Msg; AuditId = $AuditId }
+                                    })
+                                }
+                            }
+                        }
+                    } catch {
+                    }
+                }
+            }
+
             if ($RuleParams.Count -gt 0) {
                 $RuleParams.Identity = $ResolvedRuleIdentity
                 $WhatIfPlan += [PSCustomObject]@{
