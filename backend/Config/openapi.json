@@ -10926,6 +10926,9 @@
                   "allowDefault": {
                     "type": "string"
                   },
+                  "allowExternalForwarding": {
+                    "type": "string"
+                  },
                   "AutoForwardingMode": {
                     "type": "string"
                   },
@@ -10988,6 +10991,14 @@
         "parameters": [
           {
             "name": "allowDefault",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "allowExternalForwarding",
             "in": "query",
             "required": false,
             "schema": {
