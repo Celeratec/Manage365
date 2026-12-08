@@ -17,5 +17,15 @@
   "Set-TransportRule": ["Identity", "Mode", "Priority"],
   "Enable-TransportRule": ["Identity"],
   "Disable-TransportRule": ["Identity"],
-  "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"]
+  "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"],
+  "Get-HostedOutboundSpamFilterPolicy": ["Identity"],
+  "New-HostedOutboundSpamFilterPolicy": ["Name", "AutoForwardingMode", "RecipientLimitExternalPerHour", "RecipientLimitInternalPerHour", "RecipientLimitPerDay", "ActionWhenThresholdReached", "NotifyOutboundSpam", "NotifyOutboundSpamRecipients", "BccSuspiciousOutboundMail", "BccSuspiciousOutboundAdditionalRecipients"],
+  "Set-HostedOutboundSpamFilterPolicy": ["Identity", "AutoForwardingMode", "RecipientLimitExternalPerHour", "RecipientLimitInternalPerHour", "RecipientLimitPerDay", "ActionWhenThresholdReached", "NotifyOutboundSpam", "NotifyOutboundSpamRecipients", "BccSuspiciousOutboundMail", "BccSuspiciousOutboundAdditionalRecipients"],
+  "Remove-HostedOutboundSpamFilterPolicy": ["Identity", "Confirm"],
+  "Get-HostedOutboundSpamFilterRule": ["Identity"],
+  "New-HostedOutboundSpamFilterRule": ["Name", "HostedOutboundSpamFilterPolicy", "From", "SenderDomainIs", "FromMemberOf", "Priority", "Enabled"],
+  "Set-HostedOutboundSpamFilterRule": ["Identity", "From", "SenderDomainIs", "FromMemberOf", "Priority", "Enabled"],
+  "Remove-HostedOutboundSpamFilterRule": ["Identity", "Confirm"],
+  "Enable-HostedOutboundSpamFilterRule": ["Identity"],
+  "Disable-HostedOutboundSpamFilterRule": ["Identity"]
 }
