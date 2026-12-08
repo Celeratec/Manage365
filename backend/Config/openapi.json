@@ -12828,12 +12828,9 @@
             }
           }
         },
-        "parameters": [
-          {
-            "name": "state",
-            "in": "query",
+        "parameters": {
+          "state": {
             "schema": {
-              "type": "string",
               "enum": [
                 "Enable",
                 "Disable",
@@ -12843,14 +12840,13 @@
               "description": "The desired state of the transport rule. Accepts Enable, Disable, Enabled, or Disabled (case-insensitive)."
             }
           }
-        ],
+        },
         "responses": {
           "200": {
             "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StandardResults",
                   "allOf": [
                     {
                       "$ref": "#/components/schemas/StandardResults"
@@ -12861,6 +12857,10 @@
                         "State": {
                           "type": "string",
                           "description": "The resulting state of the transport rule after the operation (Enabled or Disabled), if the re-read succeeded."
+                        },
+                        "Status": {
+                          "type": "string",
+                          "description": "Success or Failed. Present when the guarded write path is used."
                         }
                       }
                     }

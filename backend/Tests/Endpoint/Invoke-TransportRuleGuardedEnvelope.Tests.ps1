@@ -18,6 +18,7 @@ BeforeAll {
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedTenantWritesEnabled.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Get-CIPPTransportRuleProjection.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/ConvertTo-CIPPTransportRuleGuardedFields.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Merge-CIPPTransportRuleGuardedRequestBody.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPTransportRuleApplyToAll.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1')
 

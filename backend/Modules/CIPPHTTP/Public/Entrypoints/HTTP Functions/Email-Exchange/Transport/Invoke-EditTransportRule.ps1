@@ -24,24 +24,33 @@ function Invoke-EditTransportRule {
     }
 
     if (-not (Test-CIPPTransportRuleGuardedMode -Request $Request)) {
-        $StateLower = [string]$State
+        $StateTrimmed = [string]$State
+        if ($StateTrimmed -ne $StateTrimmed.Trim()) {
+            $ErrorMsg = "Invalid state value (contains leading or trailing whitespace). Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
+            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::BadRequest
+                    Body       = @{Results = $ErrorMsg }
+                })
+        }
+        $StateLower = $StateTrimmed.ToLower()
         $NormalizedState = $null
         $Cmdlet = $null
         
-        if ($StateLower -match '^(?i)enable$') {
+        if ($StateLower -eq 'enable') {
             $NormalizedState = 'Enable'
             $Cmdlet = 'Enable-TransportRule'
-        } elseif ($StateLower -match '^(?i)enabled$') {
+        } elseif ($StateLower -eq 'enabled') {
             $NormalizedState = 'Enable'
             $Cmdlet = 'Enable-TransportRule'
-        } elseif ($StateLower -match '^(?i)disable$') {
+        } elseif ($StateLower -eq 'disable') {
             $NormalizedState = 'Disable'
             $Cmdlet = 'Disable-TransportRule'
-        } elseif ($StateLower -match '^(?i)disabled$') {
+        } elseif ($StateLower -eq 'disabled') {
             $NormalizedState = 'Disable'
             $Cmdlet = 'Disable-TransportRule'
         } else {
-            $ErrorMsg = "Invalid state value '$State'. Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
+            $ErrorMsg = "Invalid state value. Accepted values are: Enable, Disable, Enabled, or Disabled (case-insensitive)."
             Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $ErrorMsg -Sev 'Error'
             return ([HttpResponseContext]@{
                     StatusCode = [HttpStatusCode]::BadRequest
@@ -59,23 +68,31 @@ function Invoke-EditTransportRule {
                 $ResultingState = $null
             }
             
-            $Result = "Set transport rule $($Identity) to $($NormalizedState)d"
-            if ($null -ne $ResultingState) {
-                $Result += ". Resulting state: $ResultingState"
+            $ExpectedState = if ($NormalizedState -eq 'Enable') { 'Enabled' } else { 'Disabled' }
+            if ($null -ne $ResultingState -and [string]$ResultingState -ne $ExpectedState) {
+                $Result = "State mismatch after write: expected $ExpectedState, got $ResultingState. The write succeeded but the rule may not be in the expected state."
+                Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $Result -sev Warning
+                $Body = @{Results = $Result; Status = 'Failed'; State = $ResultingState }
+                $StatusCode = [HttpStatusCode]::OK
             } else {
-                $Result += ". State could not be confirmed."
+                $Result = "Set transport rule $($Identity) to $($NormalizedState)d"
+                if ($null -ne $ResultingState) {
+                    $Result += ". Resulting state: $ResultingState"
+                } else {
+                    $Result += ". State could not be confirmed."
+                }
+                Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $Result -sev Info
+                $Body = @{Results = $Result }
+                if ($null -ne $ResultingState) {
+                    $Body.State = $ResultingState
+                }
+                $StatusCode = [HttpStatusCode]::OK
             }
-            
-            Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message $Result -sev Info
-            $Body = @{Results = $Result }
-            if ($null -ne $ResultingState) {
-                $Body.State = $ResultingState
-            }
-            $StatusCode = [HttpStatusCode]::OK
         } catch {
             $ErrorMessage = Get-CippException -Exception $_
             Write-LogMessage -Headers $Headers -API $APINAME -tenant $TenantFilter -message "Failed setting transport rule $($Identity) to $($NormalizedState). Error:$($ErrorMessage.NormalizedError)" -Sev 'Error' -LogData $ErrorMessage
             $Result = $ErrorMessage.NormalizedError
+            $Body = @{ Results = $Result }
             $StatusCode = [HttpStatusCode]::InternalServerError
         }
 
