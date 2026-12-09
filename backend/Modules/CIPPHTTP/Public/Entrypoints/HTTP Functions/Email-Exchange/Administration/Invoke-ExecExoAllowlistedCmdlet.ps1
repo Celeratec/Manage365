@@ -73,6 +73,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $BeforeList = $null
     $Rollback = $null
     $BeforeReadException = $false
+    $BeforeReadError = $null
     if ($Cmdlet -eq 'Set-TransportRule') {
         try {
             $AllRules = @(New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-TransportRule' -cmdParams @{} -useSystemMailbox $true)
@@ -120,6 +121,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         } catch {
             $Before = $null
             $BeforeReadException = $true
+            $BeforeReadError = "Could not read state: $($_.Exception.Message -replace '[\r\n]+', ' ')"
         }
         if ($Cmdlet -in @('Enable-TransportRule', 'Disable-TransportRule') -and $null -eq $Before) {
             $Reason = 'Transport rule not found.'
@@ -226,6 +228,9 @@ function Invoke-ExecExoAllowlistedCmdlet {
             } catch {
                 $After = $null
                 $AfterReadError = "Could not read state after Set-HostedContentFilterPolicy: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+            }
+            if ($null -eq $After -and -not $AfterReadError) {
+                $AfterReadError = 'Could not read state after Set-HostedContentFilterPolicy: no policy returned.'
             }
         }
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."
