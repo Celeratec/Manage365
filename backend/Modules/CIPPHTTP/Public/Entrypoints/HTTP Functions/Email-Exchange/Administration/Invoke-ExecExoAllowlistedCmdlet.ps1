@@ -3,7 +3,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
     .FUNCTIONALITY
         Entrypoint
     .ROLE
-        Exchange.Security.ReadWrite
+        Exchange.SpamFilter.ReadWrite
     .DESCRIPTION
         Runs one allowlisted Exchange cmdlet. Any other cmdlet or parameter returns 403 and is audited. Requires tenantFilter, ticketNumber (6 to 8 digits), and dryRun.
         Set-Mailbox: Identity and CustomAttribute1 through CustomAttribute15.
@@ -20,7 +20,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Set-TransportRule: Identity plus Mode (Audit|AuditAndNotify|Enforce) and/or Priority (integer >= 0). Also requires Exchange.TransportRule.ReadWrite; dryRun defaults to true for transport-rule cmdlets.
         Enable-TransportRule / Disable-TransportRule: Identity only; same TransportRule role and dryRun default.
         Set-MalwareFilterPolicy: Identity (1-256 characters, ASCII letters/digits/space/dot/underscore/parentheses/hyphen [A-Za-z0-9 ._()-] only; accepts policy GUID without braces; rejects names with apostrophes, ampersands, commas, plus signs, non-English letters), EnableInternalSenderAdminNotifications (boolean), InternalSenderAdminAddress (SMTP address), EnableExternalSenderAdminNotifications (boolean), ExternalSenderAdminAddress (SMTP address). Requires at least one parameter besides Identity. If an Enable*Notifications is true, the matching *AdminAddress is required. Rejects all other parameters (FileTypes, EnableFileFilter, FileTypeAction, QuarantineTag, ZapEnabled, etc.).
-        Set-HostedContentFilterPolicy: Identity (same constraints as Set-MalwareFilterPolicy) plus only the Advanced Spam Filter (ASF) parameters: MarkAsSpamBulkMail, MarkAsSpamEmbedTagsInHtml, MarkAsSpamEmptyMessages, MarkAsSpamFormTagsInHtml, MarkAsSpamFramesInHtml, MarkAsSpamFromAddressAuthFail, MarkAsSpamJavaScriptInHtml, MarkAsSpamNdrBackscatter, MarkAsSpamObjectTagsInHtml, MarkAsSpamSensitiveWordList, MarkAsSpamSpfRecordHardFail, MarkAsSpamWebBugsInHtml, IncreaseScoreWithBizOrInfoUrls, IncreaseScoreWithImageLinks, IncreaseScoreWithNumericIps, IncreaseScoreWithRedirectToOtherPort. Values must be exactly On, Off, or Test (case-insensitive, normalized). Requires at least one ASF parameter besides Identity. Rejects all other parameters (SpamAction, BulkThreshold, QuarantineTag, etc.).
+        Set-HostedContentFilterPolicy: Identity (same constraints as Set-MalwareFilterPolicy) plus only the 15 Advanced Spam Filter (ASF) parameters: MarkAsSpamEmbedTagsInHtml, MarkAsSpamEmptyMessages, MarkAsSpamFormTagsInHtml, MarkAsSpamFramesInHtml, MarkAsSpamFromAddressAuthFail, MarkAsSpamJavaScriptInHtml, MarkAsSpamNdrBackscatter, MarkAsSpamObjectTagsInHtml, MarkAsSpamSensitiveWordList, MarkAsSpamSpfRecordHardFail, MarkAsSpamWebBugsInHtml, IncreaseScoreWithBizOrInfoUrls, IncreaseScoreWithImageLinks, IncreaseScoreWithNumericIps, IncreaseScoreWithRedirectToOtherPort. Values must be exactly On, Off, or Test (case-insensitive, no surrounding whitespace). Three parameters (MarkAsSpamFromAddressAuthFail, MarkAsSpamNdrBackscatter, MarkAsSpamSpfRecordHardFail) accept only On or Off. Requires at least one ASF parameter besides Identity. Rejects all other parameters (SpamAction, BulkThreshold, QuarantineTag, MarkAsSpamBulkMail, etc.).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -29,7 +29,6 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $CmdletPeek = [string]$Request.Body.Cmdlet
     $TransportCmdlets = @('Set-TransportRule', 'Enable-TransportRule', 'Disable-TransportRule')
     $DefaultDryRunCmdlets = $TransportCmdlets + @('Set-HostedContentFilterPolicy')
-    $IsTransport = $CmdletPeek -in $TransportCmdlets
     if ($CmdletPeek -in $DefaultDryRunCmdlets) {
         $Gate = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
     } else {
@@ -164,6 +163,18 @@ function Invoke-ExecExoAllowlistedCmdlet {
         $Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before }
         if ($BeforeReadError) { $Body.BeforeReadError = $BeforeReadError }
         return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = $Body }
+    }
+    # Build rollback payload from Before values for changed parameters
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -ne $Before) {
+        $RollbackParams = @{ Identity = $Plan.Parameters.Identity }
+        foreach ($Key in $Plan.Parameters.Keys) {
+            if ($Key -ne 'Identity' -and $null -ne $Before.$Key) {
+                $RollbackParams[$Key] = [string]$Before.$Key
+            }
+        }
+        if ($RollbackParams.Count -gt 1) {
+            $Rollback = @{ Cmdlet = 'Set-HostedContentFilterPolicy'; Parameters = $RollbackParams }
+        }
     }
     # Note: Set-HostedContentFilterPolicy has no weaker-protection guard (unlike ExecCustomMailFilterPolicy).
     # Turning ASF settings Off (e.g. MarkAsSpamSpfRecordHardFail=Off) on 'Default' or 'CIPP Default Spam Filter Policy'

@@ -18,5 +18,5 @@
   "Enable-TransportRule": ["Identity"],
   "Disable-TransportRule": ["Identity"],
   "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"],
-  "Set-HostedContentFilterPolicy": ["Identity", "MarkAsSpamBulkMail", "MarkAsSpamEmbedTagsInHtml", "MarkAsSpamEmptyMessages", "MarkAsSpamFormTagsInHtml", "MarkAsSpamFramesInHtml", "MarkAsSpamFromAddressAuthFail", "MarkAsSpamJavaScriptInHtml", "MarkAsSpamNdrBackscatter", "MarkAsSpamObjectTagsInHtml", "MarkAsSpamSensitiveWordList", "MarkAsSpamSpfRecordHardFail", "MarkAsSpamWebBugsInHtml", "IncreaseScoreWithBizOrInfoUrls", "IncreaseScoreWithImageLinks", "IncreaseScoreWithNumericIps", "IncreaseScoreWithRedirectToOtherPort"]
+  "Set-HostedContentFilterPolicy": ["Identity", "MarkAsSpamEmbedTagsInHtml", "MarkAsSpamEmptyMessages", "MarkAsSpamFormTagsInHtml", "MarkAsSpamFramesInHtml", "MarkAsSpamFromAddressAuthFail", "MarkAsSpamJavaScriptInHtml", "MarkAsSpamNdrBackscatter", "MarkAsSpamObjectTagsInHtml", "MarkAsSpamSensitiveWordList", "MarkAsSpamSpfRecordHardFail", "MarkAsSpamWebBugsInHtml", "IncreaseScoreWithBizOrInfoUrls", "IncreaseScoreWithImageLinks", "IncreaseScoreWithNumericIps", "IncreaseScoreWithRedirectToOtherPort"]
 }

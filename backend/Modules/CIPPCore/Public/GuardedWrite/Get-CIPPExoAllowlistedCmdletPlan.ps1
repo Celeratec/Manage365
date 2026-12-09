@@ -475,6 +475,9 @@ function Get-CIPPExoAllowlistedCmdletPlan {
         if ($Id -is [array] -or $Id -is [hashtable] -or $null -eq $Id -or ($Id -is [PSCustomObject])) {
             return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a scalar string.' }
         }
+        if ($Id -isnot [string]) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a string value.' }
+        }
         $IdRaw = [string]$Id
         $IdStr = $IdRaw.Trim()
         if ($IdRaw -ne $IdStr) {
@@ -488,7 +491,6 @@ function Get-CIPPExoAllowlistedCmdletPlan {
         }
         $Incoming.Identity = $IdStr
         $ASFParams = @(
-            'MarkAsSpamBulkMail',
             'MarkAsSpamEmbedTagsInHtml',
             'MarkAsSpamEmptyMessages',
             'MarkAsSpamFormTagsInHtml',
@@ -507,22 +509,29 @@ function Get-CIPPExoAllowlistedCmdletPlan {
         )
         foreach ($Key in $NonIdentityKeys) {
             if ($Key -notin $ASFParams) {
-                continue
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key is not allowed for Set-HostedContentFilterPolicy." }
             }
             $Val = $Incoming[$Key]
-            if ($Val -is [array] -or $Val -is [hashtable] -or ($Val -is [PSCustomObject])) {
-                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a scalar string." }
+            if ($Val -isnot [string]) {
+                if ($Val -is [array] -or $Val -is [hashtable] -or ($Val -is [PSCustomObject])) {
+                    return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a scalar string." }
+                }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a string value." }
             }
             $ValStr = [string]$Val
-            $ValNorm = $ValStr.Trim()
+            if ($ValStr -ne $ValStr.Trim()) {
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key value must not have leading or trailing whitespace." }
+            }
             # Three ASF parameters do not support Test mode per Microsoft documentation
             $TestUnsupported = @('MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail')
             $AllowedValues = if ($Key -in $TestUnsupported) { @('On', 'Off') } else { @('On', 'Off', 'Test') }
-            if ($ValNorm -iin $AllowedValues) {
-                $Incoming[$Key] = (Get-Culture).TextInfo.ToTitleCase($ValNorm.ToLower())
+            $Comparer = [StringComparer]::OrdinalIgnoreCase
+            $MatchedValue = $AllowedValues | Where-Object { $Comparer.Equals($_, $ValStr) } | Select-Object -First 1
+            if ($MatchedValue) {
+                $Incoming[$Key] = $MatchedValue
             } else {
                 $AllowedStr = if ($Key -in $TestUnsupported) { 'On or Off' } else { 'On, Off, or Test' }
-                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly $AllowedStr (case-insensitive)." }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly $AllowedStr (case-insensitive, no surrounding whitespace)." }
             }
         }
     }

@@ -1069,7 +1069,7 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
             Identity                              = 'CIPP Default Spam Filter Policy'
             MarkAsSpamSpfRecordHardFail           = 'Off'
             MarkAsSpamFromAddressAuthFail         = 'Off'
-            MarkAsSpamBulkMail                    = 'On'
+            MarkAsSpamWebBugsInHtml               = 'On'
             IncreaseScoreWithImageLinks           = 'Test'
             IncreaseScoreWithNumericIps           = 'Off'
         }
@@ -1077,16 +1077,16 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         $Valid.Parameters.Identity | Should -Be 'CIPP Default Spam Filter Policy'
         $Valid.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
         $Valid.Parameters.MarkAsSpamFromAddressAuthFail | Should -Be 'Off'
-        $Valid.Parameters.MarkAsSpamBulkMail | Should -Be 'On'
+        $Valid.Parameters.MarkAsSpamWebBugsInHtml | Should -Be 'On'
         $Valid.Parameters.IncreaseScoreWithImageLinks | Should -Be 'Test'
         $Valid.Parameters.IncreaseScoreWithNumericIps | Should -Be 'Off'
     }
 
     It 'normalizes Set-HostedContentFilterPolicy ASF parameter values to title case' {
-        $Lower = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'off'; MarkAsSpamBulkMail = 'on' }
+        $Lower = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'off'; MarkAsSpamWebBugsInHtml = 'on' }
         $Lower.Allowed | Should -BeTrue
         $Lower.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
-        $Lower.Parameters.MarkAsSpamBulkMail | Should -Be 'On'
+        $Lower.Parameters.MarkAsSpamWebBugsInHtml | Should -Be 'On'
         $Upper = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'OFF'; MarkAsSpamEmbedTagsInHtml = 'TEST' }
         $Upper.Allowed | Should -BeTrue
         $Upper.Parameters.IncreaseScoreWithImageLinks | Should -Be 'Off'
@@ -1133,15 +1133,28 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         $NdrTest.Allowed | Should -BeFalse
         $NdrTest.Reason | Should -Match 'On or Off'
         # Other ASF parameters still accept Test
-        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamBulkMail = 'Test' }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamWebBugsInHtml = 'Test' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'Test' }).Allowed | Should -BeTrue
+    }
+
+    It 'rejects Set-HostedContentFilterPolicy with MarkAsSpamBulkMail (not an ASF setting)' {
+        $Result = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamBulkMail = 'Off' }
+        $Result.Allowed | Should -BeFalse
+        $Result.Reason | Should -Match 'not allowed'
     }
 
     It 'rejects Set-HostedContentFilterPolicy with array, hashtable, and boolean values for ASF parameters' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = @('Off') }).Allowed | Should -BeFalse
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamFromAddressAuthFail = @{ Value = 'On' } }).Allowed | Should -BeFalse
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = $true }).Allowed | Should -BeFalse
-        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamBulkMail = $false }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamWebBugsInHtml = $false }).Allowed | Should -BeFalse
+    }
+
+    It 'rejects Set-HostedContentFilterPolicy with non-string Identity and ASF values with surrounding whitespace' {
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 123; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = $true; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = ' Off ' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = "On`n" }).Allowed | Should -BeFalse
     }
 
     It 'rejects Set-HostedContentFilterPolicy Identity with invalid characters' {
@@ -1157,16 +1170,16 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
     It 'accepts Set-HostedContentFilterPolicy Identity with allowed characters' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamFromAddressAuthFail = 'Off' }).Allowed | Should -BeTrue
-        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy (Primary)'; MarkAsSpamBulkMail = 'On' }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy (Primary)'; MarkAsSpamWebBugsInHtml = 'On' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy-2024.01'; IncreaseScoreWithImageLinks = 'Test' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy_Test'; IncreaseScoreWithNumericIps = 'Off' }).Allowed | Should -BeTrue
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = ('a' * 256); MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeTrue
     }
 
-    It 'accepts all 16 ASF parameters for Set-HostedContentFilterPolicy' {
+    It 'accepts all 15 ASF parameters for Set-HostedContentFilterPolicy' {
         $AllASF = @{
             Identity                             = 'Default'
-            MarkAsSpamBulkMail                   = 'On'
             MarkAsSpamEmbedTagsInHtml            = 'Off'
             MarkAsSpamEmptyMessages              = 'Test'
             MarkAsSpamFormTagsInHtml             = 'On'
@@ -1185,7 +1198,7 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         }
         $Result = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters $AllASF
         $Result.Allowed | Should -BeTrue
-        $Result.Parameters.Keys.Count | Should -Be 17
+        $Result.Parameters.Keys.Count | Should -Be 16
     }
 
     It 'accepts case-insensitive parameter names for Set-HostedContentFilterPolicy' {
@@ -1219,7 +1232,8 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ForceMailboxReadError = $false
         $script:ForceMalwareFilterGetError = $false
         $script:ForceHostedContentFilterGetError = $false
-        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $script:ForceHostedContentFilterSetError = $false
+        $script:AllowedPermissions = @('Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
         $script:TransportRules = @(
             [pscustomobject]@{ Name = 'RuleA'; Guid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Identity = 'RuleA'; Priority = 0; State = 'Enabled'; Mode = 'Audit'; RuleErrorAction = 'Ignore' }
             [pscustomobject]@{ Name = 'RuleB'; Guid = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; Identity = 'RuleB'; Priority = 1; State = 'Enabled'; Mode = 'Enforce'; RuleErrorAction = 'Ignore' }
