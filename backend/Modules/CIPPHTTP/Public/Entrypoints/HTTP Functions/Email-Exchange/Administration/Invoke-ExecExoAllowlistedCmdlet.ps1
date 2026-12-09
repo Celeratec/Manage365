@@ -28,8 +28,9 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $APIName = $Request.Params.CIPPEndpoint
     $CmdletPeek = [string]$Request.Body.Cmdlet
     $TransportCmdlets = @('Set-TransportRule', 'Enable-TransportRule', 'Disable-TransportRule')
+    $DefaultDryRunCmdlets = $TransportCmdlets + @('Set-HostedContentFilterPolicy')
     $IsTransport = $CmdletPeek -in $TransportCmdlets
-    if ($IsTransport) {
+    if ($CmdletPeek -in $DefaultDryRunCmdlets) {
         $Gate = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
     } else {
         $Gate = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
@@ -157,11 +158,17 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     $WhatIfPlan = @([pscustomobject]@{ Cmdlet = $Plan.Cmdlet; Parameters = $Plan.Parameters })
-    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before -and -not $BeforeReadException) {
-        $Reason = 'Failed to read policy state. Verify the Identity and tenant permissions.'
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before) {
+        $Reason = if ($BeforeReadError) { $BeforeReadError } else { 'Failed to read policy state. Verify the Identity and tenant permissions.' }
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $Gate.WhatIf -Result $Reason
-        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before } }
+        $Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before }
+        if ($BeforeReadError) { $Body.BeforeReadError = $BeforeReadError }
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = $Body }
     }
+    # Note: Set-HostedContentFilterPolicy has no weaker-protection guard (unlike ExecCustomMailFilterPolicy).
+    # Turning ASF settings Off (e.g. MarkAsSpamSpfRecordHardFail=Off) on 'Default' or 'CIPP Default Spam Filter Policy'
+    # is explicitly allowed under a ticket (ticket #3284453 use case). The ticket requirement and audit trail provide
+    # accountability. A guard may be added in a future follow-up if the product team requires it.
 
     if ($Gate.WhatIf) {
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $true -Result 'DryRun'

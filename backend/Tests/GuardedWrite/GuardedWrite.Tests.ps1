@@ -24,11 +24,11 @@ Describe 'Guarded write envelope' {
     }
 
     It 'accepts a 6 to 8 digit ticket and treats the string false as WhatIf off' {
-        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; TicketNumber = '327521'; WhatIf = 'false' }; Headers = @{ 'x-ms-client-principal-name' = 'tech@msp.com' } }
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; TicketNumber = '327521'; WhatIf = 'false' }; Headers = @{ 'x-ms-client-principal-name' = 'tech@example.com' } }
         $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
         $Result.Ok | Should -BeTrue
         $Result.WhatIf | Should -BeFalse
-        $Result.Caller | Should -Be 'tech@msp.com'
+        $Result.Caller | Should -Be 'tech@example.com'
     }
 
     It 'keeps omitted dryRun as execute unless DefaultDryRun is set' {
@@ -1289,6 +1289,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                 if ($script:ForceHostedContentFilterGetError) { throw 'Policy not found or permission denied' }
                 # Return updated state if Set was called before this Get
                 $LastSet = $script:ExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' } | Select-Object -Last 1
+                if ($script:ForceHostedContentFilterGetErrorAfterSet -and $LastSet) { throw 'Policy not found or permission denied after Set' }
                 if ($LastSet) {
                     $Result = [pscustomobject]@{
                         Identity                             = $LastSet.Params.Identity
@@ -1338,6 +1339,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                 }
             }
             if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                if ($script:ForceHostedContentFilterSetError) { throw 'Set-HostedContentFilterPolicy failed: insufficient permissions or policy locked' }
                 # Real cmdlet returns nothing
                 return $null
             }
@@ -1359,7 +1361,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls only Get-AcceptedDomain on dryRun and never Set-AcceptedDomain' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1378,7 +1380,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls only Get-DkimSigningConfig on dryRun and never Set-DkimSigningConfig' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1397,7 +1399,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls only Get-Mailbox on dryRun and never Disable-Mailbox' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1416,7 +1418,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls Get-AcceptedDomain then Set-AcceptedDomain when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1449,7 +1451,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls Get-Mailbox then Disable-Mailbox then Get-Mailbox again when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1469,7 +1471,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'returns After from Set-AcceptedDomain result when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1486,7 +1488,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'returns After from Test-ApplicationAccessPolicy result when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1502,7 +1504,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls only Get-MalwareFilterPolicy on dryRun and never Set-MalwareFilterPolicy' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3282878'
@@ -1525,7 +1527,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls Get-MalwareFilterPolicy then Set-MalwareFilterPolicy then Get-MalwareFilterPolicy when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3282878'
@@ -1560,7 +1562,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'rejects Set-MalwareFilterPolicy with forbidden FileTypes parameter' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3282878'
@@ -1584,7 +1586,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ForceMalwareFilterGetError = $true
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3282878'
@@ -1610,7 +1612,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'rejects Set-MalwareFilterPolicy with invalid Identity at endpoint level and returns 400' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3282878'
@@ -1631,10 +1633,10 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls only Get-HostedContentFilterPolicy on dryRun and never Set-HostedContentFilterPolicy' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3284453'
+                ticketNumber = '123456'
                 dryRun       = $true
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
@@ -1655,10 +1657,10 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'calls Get-HostedContentFilterPolicy then Set-HostedContentFilterPolicy then Get-HostedContentFilterPolicy when dryRun is false' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3284453'
+                ticketNumber = '123456'
                 dryRun       = $false
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
@@ -1687,13 +1689,13 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:AuditCalls[0].After.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
     }
 
-    It 'rejects Set-HostedContentFilterPolicy with forbidden SpamAction parameter' {
+    It 'rejects Set-HostedContentFilterPolicy with forbidden SpamAction parameter and audits the rejection' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3284453'
+                ticketNumber = '123456'
                 dryRun       = $false
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
@@ -1707,16 +1709,19 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $Response.Body.Status | Should -Be 'Failed'
         $Response.Body.Results | Should -Match 'not allowed'
         @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Be @()
+        $script:AuditCalls.Count | Should -Be 1
+        $script:AuditCalls[0].DryRun | Should -BeFalse
+        $script:AuditCalls[0].Result | Should -Match 'not allowed'
     }
 
     It 'returns Success with AfterReadError when Get-HostedContentFilterPolicy fails after Set' {
-        $script:ForceHostedContentFilterGetError = $true
+        $script:ForceHostedContentFilterGetErrorAfterSet = $true
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3284453'
+                ticketNumber = '123456'
                 dryRun       = $false
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
@@ -1725,7 +1730,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                 }
             }
         } -TriggerMetadata $null
-        $script:ForceHostedContentFilterGetError = $false
+        $script:ForceHostedContentFilterGetErrorAfterSet = $false
         $Response.StatusCode | Should -Be 200
         $Response.Body.Status | Should -Be 'Success'
         $Response.Body.After | Should -BeNullOrEmpty
@@ -1735,13 +1740,112 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:AuditCalls[0].Result | Should -Match 'After read failed'
     }
 
+    It 'refuses Set-HostedContentFilterPolicy when Before read fails and audits the error' {
+        $script:ForceHostedContentFilterGetError = $true
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:ForceHostedContentFilterGetError = $false
+        $Response.StatusCode | Should -Be 400
+        $Response.Body.Status | Should -Be 'Failed'
+        $Response.Body.Results | Should -Match 'Could not read state'
+        $Response.Body.BeforeReadError | Should -Not -BeNullOrEmpty
+        @($script:ExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }) | Should -BeNullOrEmpty
+        $script:AuditCalls.Count | Should -Be 1
+        $script:AuditCalls[0].DryRun | Should -BeFalse
+        $script:AuditCalls[0].Result | Should -Match 'Could not read state'
+    }
+
+    It 'refuses Set-HostedContentFilterPolicy dry run when Before read fails' {
+        $script:ForceHostedContentFilterGetError = $true
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $true
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:ForceHostedContentFilterGetError = $false
+        $Response.StatusCode | Should -Be 400
+        $Response.Body.Status | Should -Be 'Failed'
+        @($script:ExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }) | Should -BeNullOrEmpty
+        $script:AuditCalls.Count | Should -Be 1
+        $script:AuditCalls[0].DryRun | Should -BeTrue
+        $script:AuditCalls[0].Result | Should -Match 'Could not read state'
+    }
+
+    It 'defaults Set-HostedContentFilterPolicy to dry run when dryRun is omitted' {
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Status | Should -Be 'DryRun'
+        @($script:ExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }) | Should -BeNullOrEmpty
+        $script:AuditCalls.Count | Should -Be 1
+        $script:AuditCalls[0].DryRun | Should -BeTrue
+        $script:AuditCalls[0].Result | Should -Be 'DryRun'
+    }
+
+    It 'audits failure when Set-HostedContentFilterPolicy throws an exception' {
+        $script:ForceHostedContentFilterSetError = $true
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:ForceHostedContentFilterSetError = $false
+        $Response.StatusCode | Should -Be 500
+        $Response.Body.Status | Should -Be 'Failed'
+        $Response.Body.Results | Should -Match 'failed'
+        $script:AuditCalls.Count | Should -Be 1
+        $script:AuditCalls[0].DryRun | Should -BeFalse
+        $script:AuditCalls[0].Result | Should -Match 'failed'
+    }
+
     It 'rejects Set-HostedContentFilterPolicy with invalid Identity at endpoint level and returns 400' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3284453'
+                ticketNumber = '123456'
                 dryRun       = $true
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
@@ -1759,7 +1863,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ForceNoArchive = $true
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1777,7 +1881,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ForceNoArchive = $true
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1795,7 +1899,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ForceMailboxReadError = $true
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1817,7 +1921,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1838,7 +1942,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
@@ -1859,7 +1963,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@msp.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3280061'
