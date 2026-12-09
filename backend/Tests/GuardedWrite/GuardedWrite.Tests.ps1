@@ -1157,6 +1157,12 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = "On`n" }).Allowed | Should -BeFalse
     }
 
+    It 'rejects Set-HostedContentFilterPolicy ASF values with Unicode ligatures (M14 mutation test)' {
+        # U+FB00 'ﬀ' ligature should be rejected (ordinal comparison prevents culture-sensitive matching)
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Oﬀ' }).Allowed | Should -BeFalse
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'Oﬀ' }).Allowed | Should -BeFalse
+    }
+
     It 'rejects Set-HostedContentFilterPolicy Identity with invalid characters' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy,Extra'; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeFalse
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Policy;Extra'; MarkAsSpamSpfRecordHardFail = 'Off' }).Allowed | Should -BeFalse
