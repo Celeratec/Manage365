@@ -20,6 +20,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Set-TransportRule: Identity plus Mode (Audit|AuditAndNotify|Enforce) and/or Priority (integer >= 0). Also requires Exchange.TransportRule.ReadWrite; dryRun defaults to true for transport-rule cmdlets.
         Enable-TransportRule / Disable-TransportRule: Identity only; same TransportRule role and dryRun default.
         Set-MalwareFilterPolicy: Identity (1-256 characters, ASCII letters/digits/space/dot/underscore/parentheses/hyphen [A-Za-z0-9 ._()-] only; accepts policy GUID without braces; rejects names with apostrophes, ampersands, commas, plus signs, non-English letters), EnableInternalSenderAdminNotifications (boolean), InternalSenderAdminAddress (SMTP address), EnableExternalSenderAdminNotifications (boolean), ExternalSenderAdminAddress (SMTP address). Requires at least one parameter besides Identity. If an Enable*Notifications is true, the matching *AdminAddress is required. Rejects all other parameters (FileTypes, EnableFileFilter, FileTypeAction, QuarantineTag, ZapEnabled, etc.).
+        Set-HostedContentFilterPolicy: Identity (same constraints as Set-MalwareFilterPolicy) plus only the Advanced Spam Filter (ASF) parameters: MarkAsSpamBulkMail, MarkAsSpamEmbedTagsInHtml, MarkAsSpamEmptyMessages, MarkAsSpamFormTagsInHtml, MarkAsSpamFramesInHtml, MarkAsSpamFromAddressAuthFail, MarkAsSpamJavaScriptInHtml, MarkAsSpamNdrBackscatter, MarkAsSpamObjectTagsInHtml, MarkAsSpamSensitiveWordList, MarkAsSpamSpfRecordHardFail, MarkAsSpamWebBugsInHtml, IncreaseScoreWithBizOrInfoUrls, IncreaseScoreWithImageLinks, IncreaseScoreWithNumericIps, IncreaseScoreWithRedirectToOtherPort. Values must be exactly On, Off, or Test (case-insensitive, normalized). Requires at least one ASF parameter besides Identity. Rejects all other parameters (SpamAction, BulkThreshold, QuarantineTag, etc.).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -210,6 +211,13 @@ function Invoke-ExecExoAllowlistedCmdlet {
             } catch {
                 $After = $null
                 $AfterReadError = "Could not read state after Set-MalwareFilterPolicy: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+            }
+        } elseif ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $Plan.Parameters.ContainsKey('Identity')) {
+            try {
+                $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-HostedContentFilterPolicy' -cmdParams @{ Identity = $Plan.Parameters.Identity } -useSystemMailbox $true
+            } catch {
+                $After = $null
+                $AfterReadError = "Could not read state after Set-HostedContentFilterPolicy: $($_.Exception.Message -replace '[\r\n]+', ' ')"
             }
         }
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."

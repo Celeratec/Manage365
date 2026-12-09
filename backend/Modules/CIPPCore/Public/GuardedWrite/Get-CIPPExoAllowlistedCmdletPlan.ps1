@@ -463,6 +463,65 @@ function Get-CIPPExoAllowlistedCmdletPlan {
             $Incoming.ExternalSenderAdminAddress = $AddrStr
         }
     }
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
+        if (-not $Incoming.ContainsKey('Identity')) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Set-HostedContentFilterPolicy requires Identity.' }
+        }
+        $NonIdentityKeys = @($Incoming.Keys) | Where-Object { $_ -ne 'Identity' }
+        if ($NonIdentityKeys.Count -eq 0) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Set-HostedContentFilterPolicy requires at least one parameter besides Identity.' }
+        }
+        $Id = $Incoming.Identity
+        if ($Id -is [array] -or $Id -is [hashtable] -or $null -eq $Id -or ($Id -is [PSCustomObject])) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a scalar string.' }
+        }
+        $IdRaw = [string]$Id
+        $IdStr = $IdRaw.Trim()
+        if ($IdRaw -ne $IdStr) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must not have leading or trailing whitespace.' }
+        }
+        if ($IdStr.Length -eq 0 -or $IdStr.Length -gt 256) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be 1 to 256 characters.' }
+        }
+        if ($IdStr -cnotmatch '\A[A-Za-z0-9 ._()-]{1,256}\z') {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must contain only ASCII letters, digits, space, dot, underscore, parentheses, and hyphen.' }
+        }
+        $Incoming.Identity = $IdStr
+        $ASFParams = @(
+            'MarkAsSpamBulkMail',
+            'MarkAsSpamEmbedTagsInHtml',
+            'MarkAsSpamEmptyMessages',
+            'MarkAsSpamFormTagsInHtml',
+            'MarkAsSpamFramesInHtml',
+            'MarkAsSpamFromAddressAuthFail',
+            'MarkAsSpamJavaScriptInHtml',
+            'MarkAsSpamNdrBackscatter',
+            'MarkAsSpamObjectTagsInHtml',
+            'MarkAsSpamSensitiveWordList',
+            'MarkAsSpamSpfRecordHardFail',
+            'MarkAsSpamWebBugsInHtml',
+            'IncreaseScoreWithBizOrInfoUrls',
+            'IncreaseScoreWithImageLinks',
+            'IncreaseScoreWithNumericIps',
+            'IncreaseScoreWithRedirectToOtherPort'
+        )
+        foreach ($Key in $NonIdentityKeys) {
+            if ($Key -notin $ASFParams) {
+                continue
+            }
+            $Val = $Incoming[$Key]
+            if ($Val -is [array] -or $Val -is [hashtable] -or ($Val -is [PSCustomObject])) {
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a scalar string." }
+            }
+            $ValStr = [string]$Val
+            $ValNorm = $ValStr.Trim()
+            if ($ValNorm -iin @('On', 'Off', 'Test')) {
+                $Incoming[$Key] = (Get-Culture).TextInfo.ToTitleCase($ValNorm.ToLower())
+            } else {
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly On, Off, or Test (case-insensitive)." }
+            }
+        }
+    }
 
     return [pscustomobject]@{
         Allowed    = $true
