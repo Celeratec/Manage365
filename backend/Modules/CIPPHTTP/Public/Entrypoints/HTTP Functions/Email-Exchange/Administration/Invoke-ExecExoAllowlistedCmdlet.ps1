@@ -157,17 +157,17 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     $WhatIfPlan = @([pscustomobject]@{ Cmdlet = $Plan.Cmdlet; Parameters = $Plan.Parameters })
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before -and -not $BeforeReadException) {
+        $Reason = 'Failed to read policy state. Verify the Identity and tenant permissions.'
+        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $Gate.WhatIf -Result $Reason
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before } }
+    }
+
     if ($Gate.WhatIf) {
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $true -Result 'DryRun'
         $Body = @{ Results = "Would run $Cmdlet"; Status = 'DryRun'; AuditId = $AuditId; Before = $Before; After = $null; WhatIfPlan = $WhatIfPlan }
         if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
         return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::OK; Body = $Body }
-    }
-
-    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before -and -not $BeforeReadException) {
-        $Reason = 'Failed to read policy state. Verify the Identity and tenant permissions.'
-        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $false -Result $Reason
-        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before } }
     }
 
     try {
