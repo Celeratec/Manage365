@@ -515,10 +515,14 @@ function Get-CIPPExoAllowlistedCmdletPlan {
             }
             $ValStr = [string]$Val
             $ValNorm = $ValStr.Trim()
-            if ($ValNorm -iin @('On', 'Off', 'Test')) {
+            # Three ASF parameters do not support Test mode per Microsoft documentation
+            $TestUnsupported = @('MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail')
+            $AllowedValues = if ($Key -in $TestUnsupported) { @('On', 'Off') } else { @('On', 'Off', 'Test') }
+            if ($ValNorm -iin $AllowedValues) {
                 $Incoming[$Key] = (Get-Culture).TextInfo.ToTitleCase($ValNorm.ToLower())
             } else {
-                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly On, Off, or Test (case-insensitive)." }
+                $AllowedStr = if ($Key -in $TestUnsupported) { 'On or Off' } else { 'On, Off, or Test' }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly $AllowedStr (case-insensitive)." }
             }
         }
     }

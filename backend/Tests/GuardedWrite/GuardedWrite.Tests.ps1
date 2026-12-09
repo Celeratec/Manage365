@@ -1083,14 +1083,14 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
     }
 
     It 'normalizes Set-HostedContentFilterPolicy ASF parameter values to title case' {
-        $Lower = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'off'; MarkAsSpamFromAddressAuthFail = 'on' }
+        $Lower = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'off'; MarkAsSpamBulkMail = 'on' }
         $Lower.Allowed | Should -BeTrue
         $Lower.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
-        $Lower.Parameters.MarkAsSpamFromAddressAuthFail | Should -Be 'On'
-        $Upper = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'OFF'; MarkAsSpamFromAddressAuthFail = 'TEST' }
+        $Lower.Parameters.MarkAsSpamBulkMail | Should -Be 'On'
+        $Upper = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'OFF'; MarkAsSpamEmbedTagsInHtml = 'TEST' }
         $Upper.Allowed | Should -BeTrue
-        $Upper.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
-        $Upper.Parameters.MarkAsSpamFromAddressAuthFail | Should -Be 'Test'
+        $Upper.Parameters.IncreaseScoreWithImageLinks | Should -Be 'Off'
+        $Upper.Parameters.MarkAsSpamEmbedTagsInHtml | Should -Be 'Test'
     }
 
     It 'rejects Set-HostedContentFilterPolicy with forbidden parameters' {
@@ -1117,9 +1117,24 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamFromAddressAuthFail = 'true' }).Allowed | Should -BeFalse
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = '1' }).Allowed | Should -BeFalse
         (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamBulkMail = 'Enable' }).Allowed | Should -BeFalse
-        $Invalid = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'invalid' }
+        $Invalid = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'invalid' }
         $Invalid.Allowed | Should -BeFalse
         $Invalid.Reason | Should -Match 'exactly On, Off, or Test'
+    }
+
+    It 'rejects Test for three ASF parameters that do not support it' {
+        $SpfTest = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Test' }
+        $SpfTest.Allowed | Should -BeFalse
+        $SpfTest.Reason | Should -Match 'On or Off'
+        $AuthFailTest = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamFromAddressAuthFail = 'Test' }
+        $AuthFailTest.Allowed | Should -BeFalse
+        $AuthFailTest.Reason | Should -Match 'On or Off'
+        $NdrTest = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamNdrBackscatter = 'Test' }
+        $NdrTest.Allowed | Should -BeFalse
+        $NdrTest.Reason | Should -Match 'On or Off'
+        # Other ASF parameters still accept Test
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamBulkMail = 'Test' }).Allowed | Should -BeTrue
+        (Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'Test' }).Allowed | Should -BeTrue
     }
 
     It 'rejects Set-HostedContentFilterPolicy with array, hashtable, and boolean values for ASF parameters' {

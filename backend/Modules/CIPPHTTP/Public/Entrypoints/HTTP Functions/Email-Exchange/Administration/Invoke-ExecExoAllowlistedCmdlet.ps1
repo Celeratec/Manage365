@@ -72,6 +72,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $Before = $null
     $BeforeList = $null
     $Rollback = $null
+    $BeforeReadException = $false
     if ($Cmdlet -eq 'Set-TransportRule') {
         try {
             $AllRules = @(New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-TransportRule' -cmdParams @{} -useSystemMailbox $true)
@@ -118,6 +119,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
             $Before = New-ExoRequest -tenantid $Gate.Tenant -cmdlet $GetCmdlet -cmdParams $GetParams -useSystemMailbox $true
         } catch {
             $Before = $null
+            $BeforeReadException = $true
         }
         if ($Cmdlet -in @('Enable-TransportRule', 'Disable-TransportRule') -and $null -eq $Before) {
             $Reason = 'Transport rule not found.'
@@ -158,6 +160,12 @@ function Invoke-ExecExoAllowlistedCmdlet {
         $Body = @{ Results = "Would run $Cmdlet"; Status = 'DryRun'; AuditId = $AuditId; Before = $Before; After = $null; WhatIfPlan = $WhatIfPlan }
         if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
         return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::OK; Body = $Body }
+    }
+
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before -and -not $BeforeReadException) {
+        $Reason = 'Failed to read policy state. Verify the Identity and tenant permissions.'
+        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $false -Result $Reason
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before } }
     }
 
     try {
