@@ -232,7 +232,7 @@ function Test-CippRequestScopedPermission {
             if ($Role.AllowedTenants -and $Role.AllowedTenants.Count -gt 0) {
                 foreach ($Item in $Role.AllowedTenants) {
                     # PSCustomObject shape (case-insensitive, trim whitespace, fail closed on non-string/array)
-                    if ($Item -is [PSCustomObject] -and $Item.type) {
+                    if ($Item -is [PSCustomObject] -and $null -ne $Item.type) {
                         # Fail closed: array or non-string type → deny (B1: reject malformed data)
                         if ($Item.type -isnot [string]) {
                             # Non-string (including arrays, booleans, numbers) → deny
@@ -247,7 +247,7 @@ function Test-CippRequestScopedPermission {
                         }
                     }
                     # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace, fail closed on non-string/array)
-                    if ($Item -is [hashtable] -and $Item['type']) {
+                    if ($Item -is [hashtable] -and $null -ne $Item['type']) {
                         # Fail closed: array or non-string type → deny (B1: reject malformed data)
                         if ($Item['type'] -isnot [string]) {
                             # Non-string (including arrays, booleans, numbers) → deny
