@@ -223,11 +223,6 @@ function Invoke-ExecExoAllowlistedCmdlet {
     try {
         $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet $Plan.Cmdlet -cmdParams $Plan.Parameters -useSystemMailbox $true -ErrorAction Stop
         
-        # Check if Set operation failed without throwing (New-ExoRequest can return null on non-terminating errors)
-        if ($null -eq $After -and $Cmdlet -like 'Set-*') {
-            throw "$Cmdlet returned no result - operation may have been refused by Exchange."
-        }
-        
         if ($Cmdlet -eq 'Set-TransportRule') {
             $AllAfter = @(New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-TransportRule' -cmdParams @{} -useSystemMailbox $true)
             $AfterList = @($AllAfter | ForEach-Object { Get-CIPPTransportRuleProjection $_ } | Sort-Object Priority, Name)

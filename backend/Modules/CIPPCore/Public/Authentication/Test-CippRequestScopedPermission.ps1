@@ -98,20 +98,36 @@ function Test-CippRequestScopedPermission {
         }
     }
 
-    # Check base role permission with exact matching (case-insensitive)
+    # Check base role permission with exact matching and wildcard support (case-insensitive)
     if ($null -ne $BaseRole) {
         $BaseRoleAllowed = $false
         foreach ($Include in $BaseRole.Value.include) {
-            # Exact match only, case-insensitive
+            # Support exact match or wildcard patterns (*, *.Read, Exchange.*)
             if ($RequiredPermission -eq $Include) {
                 $BaseRoleAllowed = $true
                 break
+            }
+            # Wildcard matching: convert to regex
+            if ($Include.Contains('*')) {
+                $Pattern = '^' + [regex]::Escape($Include).Replace('\*', '.*') + '$'
+                if ($RequiredPermission -match $Pattern) {
+                    $BaseRoleAllowed = $true
+                    break
+                }
             }
         }
         foreach ($Exclude in $BaseRole.Value.exclude) {
             if ($RequiredPermission -eq $Exclude) {
                 $BaseRoleAllowed = $false
                 break
+            }
+            # Wildcard matching for exclude patterns
+            if ($Exclude.Contains('*')) {
+                $Pattern = '^' + [regex]::Escape($Exclude).Replace('\*', '.*') + '$'
+                if ($RequiredPermission -match $Pattern) {
+                    $BaseRoleAllowed = $false
+                    break
+                }
             }
         }
         if (-not $BaseRoleAllowed) {
@@ -121,8 +137,9 @@ function Test-CippRequestScopedPermission {
             }
         }
 
-        # For superadmin and admin, bypass tenant-specific checks
-        if ($BaseRole.Name -in @('superadmin', 'admin')) {
+        # Built-in roles (superadmin, admin, editor, readonly) bypass tenant-specific checks
+        # Custom roles add tenant restrictions on top of the base role permissions
+        if ($BaseRole.Name -in @('superadmin', 'admin', 'editor', 'readonly')) {
             return @{ Allowed = $true; Reason = $null }
         }
     }
