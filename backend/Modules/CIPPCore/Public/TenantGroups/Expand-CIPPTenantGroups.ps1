@@ -11,7 +11,8 @@ function Expand-CIPPTenantGroups {
     param (
         [Parameter(Mandatory = $true)]
         $TenantFilter,
-        [switch]$BypassScopeFilter
+        [switch]$BypassScopeFilter,
+        [switch]$FailOnUnresolvedGroup
     )
     $TenantList = Get-Tenants -IncludeErrors -BypassScopeFilter:$BypassScopeFilter
     $ExpandedGroups = $TenantFilter | ForEach-Object {
@@ -20,7 +21,12 @@ function Expand-CIPPTenantGroups {
         if ($_.type -eq 'Group') {
             $GroupResult = Get-TenantGroups -GroupId $_.value
             if (-not $GroupResult) {
-                # Group doesn't exist - throw to let caller decide fail-open or fail-closed
+                if (-not $FailOnUnresolvedGroup) {
+                    # Expand to nothing: unresolvable reference is skipped unless caller needs fail-closed
+                    Write-Warning "Tenant group '$($_.value)' (label: '$($_.label)') does not exist or could not be loaded; expanding to nothing."
+                    return
+                }
+                # Authorization checks need fail-closed: throw on unresolvable group
                 throw "Tenant group '$($_.value)' (label: '$($_.label)') does not exist or could not be loaded."
             }
             $members = $GroupResult.members
