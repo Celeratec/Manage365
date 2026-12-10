@@ -3991,7 +3991,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             }
             
             # Verify Test-CippRoleTenantScope uses these switches when checking blocked groups
-            $RoleTenantScopeCode = Get-Content /agent/repos/Manage365/backend/Modules/CIPPCore/Public/Authentication/Test-CippRoleTenantScope.ps1 -Raw
+            $RoleTenantScopePath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Test-CippRoleTenantScope.ps1'
+            $RoleTenantScopeCode = Get-Content $RoleTenantScopePath -Raw
             $RoleTenantScopeCode | Should -Match '-BypassScopeFilter'
             $RoleTenantScopeCode | Should -Match '-FailOnUnresolvedGroup'
             # Verify blocked tenants are expanded with security switches
@@ -4017,7 +4018,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             }
             
             # Verify Test-CippRequestScopedPermission has try-catch around Test-CippRoleTenantScope
-            $ScopedPermCode = Get-Content /agent/repos/Manage365/backend/Modules/CIPPCore/Public/Authentication/Test-CippRequestScopedPermission.ps1 -Raw
+            $ScopedPermPath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Test-CippRequestScopedPermission.ps1'
+            $ScopedPermCode = Get-Content $ScopedPermPath -Raw
             $ScopedPermCode | Should -Match 'try\s*\{[^}]*Test-CippRoleTenantScope'
             $ScopedPermCode | Should -Match 'catch\s*\{[^}]*Allowed\s*=\s*\$false'
         }
