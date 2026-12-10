@@ -212,6 +212,24 @@ function Test-CippRequestScopedPermission {
             }
         }
 
+        # Deny scoped roles: roles with tenant restrictions cannot use guarded Exchange writes
+        # until shared authorization infrastructure supports group expansion (future PR).
+        # Fail closed: any role with blocked tenants, blocked groups, or allowed-tenant
+        # restrictions that cannot be evaluated without group helpers must be denied.
+        foreach ($Role in $GrantingRoles) {
+            $HasBlockedTenants = $Role.BlockedTenants -and $Role.BlockedTenants.Count -gt 0
+            $HasAllowedRestrictions = $Role.AllowedTenants -and 
+                                     $Role.AllowedTenants.Count -gt 0 -and 
+                                     $Role.AllowedTenants -notcontains 'AllTenants'
+            
+            if ($HasBlockedTenants -or $HasAllowedRestrictions) {
+                return @{
+                    Allowed = $false
+                    Reason  = "$PermissionName is not available for tenant-scoped roles until group authorization is implemented. Role '$($Role.Role)' has tenant restrictions."
+                }
+            }
+        }
+
         # Load tenants list for scope resolution
         $Tenants = @(try { Get-Tenants -IncludeErrors } catch { @() })
 
