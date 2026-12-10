@@ -18,6 +18,7 @@ BeforeAll {
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedTenantWritesEnabled.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Get-CIPPTransportRuleProjection.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/ConvertTo-CIPPTransportRuleGuardedFields.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Merge-CIPPTransportRuleGuardedRequestBody.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPTransportRuleApplyToAll.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1')
 
@@ -82,8 +83,9 @@ Describe 'Invoke-EditTransportRule legacy and guarded' {
         $Response.StatusCode | Should -Be 200
         $Response.Body.Results | Should -Match 'Set transport rule'
         $Response.Body.Status | Should -BeNullOrEmpty
+        $Response.Body.State | Should -Be 'Enabled'
         $script:ExoCalls.Cmdlet | Should -Contain 'Enable-TransportRule'
-        $script:ExoCalls.Cmdlet | Should -Not -Contain 'Get-TransportRule'
+        $script:ExoCalls.Cmdlet | Should -Contain 'Get-TransportRule'
     }
 
     It 'enforces ticket when only dryRun:false is sent' {

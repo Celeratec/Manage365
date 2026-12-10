@@ -1,0 +1,98 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "enable",
+                "Enable",
+                "enabled",
+                "Enabled",
+                "disable",
+                "Disable",
+                "disabled",
+                "Disabled",
+                "true",
+                "false",
+                "1",
+                "0"
+              ],
+              "description": "The desired state of the transport rule. Accepts enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive, whitespace trimmed)."
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "guid",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "Enable",
+          "enabled",
+          "Enabled",
+          "disable",
+          "Disable",
+          "disabled",
+          "Disabled",
+          "true",
+          "false",
+          "1",
+          "0"
+        ],
+        "description": "The desired state of the transport rule. Accepts enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive)."
+      }
+    },
+    {
+      "$ref": "#/components/parameters/tenantFilter"
+    }
+  ],
+  "responses": {
+    "200": {
+      "content": {
+        "application/json": {
+          "schema": {
+            "$ref": null,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StandardResults"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "State": {
+                    "type": "string",
+                    "description": "The resulting state of the transport rule after the operation (Enabled or Disabled), if the re-read succeeded."
+                  },
+                  "Status": {
+                    "type": "string",
+                    "description": "Success or Failed. Present when the guarded write path is used."
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "400": {
+      "description": "Bad request - missing required field or invalid state value. Valid state values are: enable, disable, enabled, disabled, true, false, 1, or 0 (case-insensitive, whitespace trimmed)."
+    }
+  }
+}
