@@ -1,0 +1,203 @@
+function Test-CippRequestScopedPermission {
+    <#
+    .SYNOPSIS
+        Test whether the current request's caller has a specific permission scoped to a target tenant.
+
+    .DESCRIPTION
+        Checks whether the authenticated user has the specified permission for the target tenant,
+        using the same role-to-tenant scoping logic as Test-CIPPAccess. This function must be
+        called after Test-CIPPAccess has set the access context.
+
+        Returns a hashtable with:
+        - Allowed (bool): whether the permission is granted for the target tenant
+        - Reason (string): explanation if denied, null if allowed
+
+    .PARAMETER RequiredPermission
+        The permission to check (e.g., 'Exchange.SpamFilter.ReadWrite')
+
+    .PARAMETER TenantFilter
+        The target tenant ID or 'AllTenants'
+
+    .PARAMETER PermissionName
+        Display name for the permission in error messages
+
+    .FUNCTIONALITY
+        Internal
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$RequiredPermission,
+
+        [Parameter(Mandatory = $true)]
+        [string]$TenantFilter,
+
+        [Parameter(Mandatory = $true)]
+        [string]$PermissionName
+    )
+
+    # Access context is set by Test-CIPPAccess in this module's script scope
+    $AccessContext = $script:CippAccessUserContext
+    if (-not $AccessContext -or -not $AccessContext.Roles) {
+        return @{
+            Allowed = $false
+            Reason  = "Access context not available. $PermissionName requires $RequiredPermission."
+        }
+    }
+
+    $UserRoles = @($AccessContext.Roles)
+    if ($UserRoles.Count -eq 0) {
+        return @{
+            Allowed = $false
+            Reason  = "No roles found. $RequiredPermission permission is required."
+        }
+    }
+
+    # Load base roles configuration
+    if (-not $script:CIPPBaseRoles) {
+        try {
+            if ($env:CIPPRootPath) {
+                $BaseRolesPath = Join-Path $env:CIPPRootPath 'Config\cipp-roles.json'
+                if (Test-Path $BaseRolesPath) {
+                    $script:CIPPBaseRoles = [System.IO.File]::ReadAllText($BaseRolesPath) | ConvertFrom-Json
+                }
+            }
+        } catch {
+            # If config can't be loaded, fail closed
+            return @{
+                Allowed = $false
+                Reason  = "Failed to load role configuration. $RequiredPermission permission is required."
+            }
+        }
+    }
+
+    $DefaultRoles = @('superadmin', 'admin', 'editor', 'readonly', 'anonymous', 'authenticated')
+
+    # Check for anonymous or authenticated roles (which have no write permissions)
+    if ($UserRoles -contains 'anonymous' -or $UserRoles -contains 'authenticated') {
+        return @{
+            Allowed = $false
+            Reason  = "$PermissionName requires proper authentication and $RequiredPermission permission."
+        }
+    }
+
+    # Determine base role and check permission
+    $BaseRole = $null
+    if ($script:CIPPBaseRoles) {
+        foreach ($RoleName in @('superadmin', 'admin', 'editor', 'readonly')) {
+            if ($UserRoles -contains $RoleName) {
+                $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq $RoleName } | Select-Object -First 1
+                break
+            }
+        }
+    } else {
+        # If no config loaded, fail closed
+        return @{
+            Allowed = $false
+            Reason  = "Role configuration unavailable. $RequiredPermission permission is required."
+        }
+    }
+
+    # Check base role permission with exact matching (case-insensitive)
+    if ($null -ne $BaseRole) {
+        $BaseRoleAllowed = $false
+        foreach ($Include in $BaseRole.Value.include) {
+            # Exact match only, case-insensitive
+            if ($RequiredPermission -eq $Include) {
+                $BaseRoleAllowed = $true
+                break
+            }
+        }
+        foreach ($Exclude in $BaseRole.Value.exclude) {
+            if ($RequiredPermission -eq $Exclude) {
+                $BaseRoleAllowed = $false
+                break
+            }
+        }
+        if (-not $BaseRoleAllowed) {
+            return @{
+                Allowed = $false
+                Reason  = "$PermissionName requires $RequiredPermission permission."
+            }
+        }
+
+        # For superadmin and admin, bypass tenant-specific checks
+        if ($BaseRole.Name -in @('superadmin', 'admin')) {
+            return @{ Allowed = $true; Reason = $null }
+        }
+    }
+
+    # Check custom roles with tenant scoping (reusing Test-CIPPAccess logic)
+    $CustomRoles = $UserRoles | Where-Object { $DefaultRoles -notcontains $_ }
+    if ($CustomRoles.Count -gt 0) {
+        # Build permission set from custom roles
+        $PermissionSet = foreach ($CustomRole in $CustomRoles) {
+            try {
+                Get-CIPPRolePermissions -RoleName $CustomRole
+            } catch {
+                Write-Warning "Failed to get permissions for role '$CustomRole': $($_.Exception.Message)"
+            }
+        }
+
+        # If no custom role permissions loaded, fail closed
+        if (-not $PermissionSet -or $PermissionSet.Count -eq 0) {
+            return @{
+                Allowed = $false
+                Reason  = "Custom role permissions unavailable. $RequiredPermission permission is required."
+            }
+        }
+
+        # Find roles that grant the required permission (exact match, case-insensitive)
+        $GrantingRoles = @(foreach ($Role in $PermissionSet) {
+            $HasPermission = $false
+            foreach ($Perm in $Role.Permissions) {
+                if ($Perm -eq $RequiredPermission) {
+                    $HasPermission = $true
+                    break
+                }
+            }
+            if ($HasPermission) { $Role }
+        })
+
+        if ($GrantingRoles.Count -eq 0) {
+            return @{
+                Allowed = $false
+                Reason  = "$PermissionName requires $RequiredPermission permission."
+            }
+        }
+
+        # Load tenants list for scope resolution
+        $Tenants = @(try { Get-Tenants -IncludeErrors } catch { @() })
+
+        # Check if any granting role covers the target tenant
+        $TenantCovered = $false
+        foreach ($Role in $GrantingRoles) {
+            if (Test-CippRoleTenantScope -Role $Role -TenantFilter $TenantFilter -Tenants $Tenants -ApiRole $RequiredPermission) {
+                $TenantCovered = $true
+                break
+            }
+        }
+
+        if (-not $TenantCovered) {
+            # Determine tenant name for error message
+            $TenantName = if ($TenantFilter -eq 'AllTenants') {
+                'all tenants'
+            } else {
+                $Tenant = $Tenants | Where-Object { $_.customerId -eq $TenantFilter -or $_.defaultDomainName -eq $TenantFilter } | Select-Object -First 1
+                if ($Tenant) { $Tenant.defaultDomainName } else { $TenantFilter }
+            }
+            return @{
+                Allowed = $false
+                Reason  = "$PermissionName requires $RequiredPermission permission for $TenantName."
+            }
+        }
+
+        return @{ Allowed = $true; Reason = $null }
+    }
+
+    # If we got here with a base role but no custom roles, check failed (shouldn't happen)
+    return @{
+        Allowed = $false
+        Reason  = "$PermissionName requires $RequiredPermission permission."
+    }
+}
