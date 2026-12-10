@@ -3321,7 +3321,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                     Name     = 'RuleA'
                     Guid     = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
                     Priority = 0
-                    State    = 'Enabled'
+                    State    = 'Disabled'  # Disabled by default so Enable generates Disable rollback
                     Mode     = 'Audit'
                 }
             }
@@ -3747,72 +3747,49 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls.Count | Should -BeGreaterThan 0
     }
     
-    It 'Set call with non-terminating error from New-ExoRequest returns non-200 (proves -ErrorAction Stop is required)' {
-        InModuleScope -ModuleName CIPPCore {
-            $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') }
-        }
-        
-        # Mock Write-LogMessage in BOTH modules so the real function doesn't fail
-        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
-        Mock -ModuleName CIPPCore -CommandName Write-LogMessage { }
-        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
-        
-        # Mock New-ExoRequest to write a non-terminating error that respects -ErrorAction
+    # QA blocker 3 (M3): Prove -ErrorAction Stop on line 224 is required
+    # Adapted from QA p9.Tests.ps1 T4c with working ErrorAction-aware mock
+    It 'Set with ErrorAction-aware non-terminating error returns 403 (proves -ErrorAction Stop required)' {
+        # Temporarily override the BeforeAll mock to simulate ErrorAction-aware behavior
+        $script:OriginalSetBehaviour = 'ok'
         Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
             param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
-            $script:RealModuleExoCalls += [pscustomobject]@{ Cmdlet = $cmdlet; Params = $cmdParams; Tenant = $tenantid }
-            
-            if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
-                # Simulate a non-terminating error like the real New-ExoRequest.ps1:183
-                # This honors -ErrorAction from the caller
-                if ($PesterBoundParameters['ErrorAction'] -eq 'Stop') {
-                    throw 'Not allowed. You cannot manage your own tenant or tenants not under your scope'
-                } else {
-                    Write-Error 'Not allowed. You cannot manage your own tenant or tenants not under your scope'
-                    return $null
+            $script:RealModuleExoCalls += [pscustomobject]@{ Cmdlet = $cmdlet; Params = $cmdParams }
+            if ($cmdlet -like 'Get-*') {
+                # Get calls succeed
+                if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
+                    return [pscustomobject]@{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'On' }
                 }
-            }
-            if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
-                return [pscustomobject]@{
-                    Identity                    = 'Default'
-                    MarkAsSpamSpfRecordHardFail = 'On'
+                if ($cmdlet -eq 'Get-TransportRule') {
+                    return [pscustomobject]@{ Identity = 'RuleA'; State = 'Disabled'; Mode = 'Audit' }
                 }
+                return $null
             }
-            return $null
-        }
-        
-        $Request = @{
-            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{
-                'x-ms-client-principal'      = 'admin@example.com'
-                'x-ms-client-principal-name' = 'admin@example.com'
-            }
-            Body    = @{
-                tenantFilter = 'tenant-a-id'
-                ticketNumber = '123456'
-                dryRun       = $false
-                Cmdlet       = 'Set-HostedContentFilterPolicy'
-                Parameters   = @{
-                    Identity                    = 'Default'
-                    MarkAsSpamSpfRecordHardFail = 'Off'
-                }
+            # Set calls: honor -ErrorAction like a real advanced function
+            if ($PesterBoundParameters['ErrorAction'] -eq 'Stop') {
+                throw 'Not allowed. You cannot manage your own tenant'
+            } else {
+                Write-Error 'Not allowed. You cannot manage your own tenant'
+                return $null
             }
         }
         
-        $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
-        
-        # With -ErrorAction Stop, the error should be caught and return 403 Failed
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
         $Response.StatusCode | Should -Be 403
         $Response.Body.Status | Should -Be 'Failed'
-        # Verify Set was actually called (proves we didn't fail before the Set)
         @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }).Count | Should -Be 1
     }
     
-    It 'admin non-dry-run Set-HostedContentFilterPolicy reaches New-ExoRequest with correct parameters' {
+    # QA blocker 4: Non-dry-run ALLOWED writes that verify New-ExoRequest gets exact cmdlet/params
+    It 'admin non-dry-run Set-HostedContentFilterPolicy executes and returns 200 Success' {
         InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
-        Mock -ModuleName CIPPHTTP Write-LogMessage { }
-        Mock -ModuleName CIPPCore Write-LogMessage { }
-        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
@@ -3821,14 +3798,14 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
         } -TriggerMetadata $null
         $Response.StatusCode | Should -Be 200
-        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }).Count | Should -Be 1
+        $Response.Body.Status | Should -Be 'Success'
+        $SetCall = @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' })[0]
+        $SetCall | Should -Not -BeNullOrEmpty
+        $SetCall.Params.Identity | Should -Be 'Default'
     }
     
-    It 'admin non-dry-run Set-TransportRule executes' {
+    It 'admin non-dry-run Set-TransportRule executes and returns 200 Success' {
         InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
-        Mock -ModuleName CIPPHTTP Write-LogMessage { }
-        Mock -ModuleName CIPPCore Write-LogMessage { }
-        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
@@ -3836,14 +3813,14 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 Cmdlet = 'Set-TransportRule'; Parameters = @{ Identity = 'RuleA'; Mode = 'Enforce' } }
         } -TriggerMetadata $null
         $Response.StatusCode | Should -Be 200
-        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-TransportRule' }).Count | Should -Be 1
+        $Response.Body.Status | Should -Be 'Success'
+        $SetCall = @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-TransportRule' })[0]
+        $SetCall | Should -Not -BeNullOrEmpty
+        $SetCall.Params.Mode | Should -Be 'Enforce'
     }
     
-    It 'admin non-dry-run Enable-TransportRule executes with rollback' {
+    It 'admin non-dry-run Enable-TransportRule executes with Disable rollback' {
         InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
-        Mock -ModuleName CIPPHTTP Write-LogMessage { }
-        Mock -ModuleName CIPPCore Write-LogMessage { }
-        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
@@ -3851,8 +3828,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 Cmdlet = 'Enable-TransportRule'; Parameters = @{ Identity = 'RuleA' } }
         } -TriggerMetadata $null
         $Response.StatusCode | Should -Be 200
-        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Enable-TransportRule' }).Count | Should -Be 1
         $Response.Body.Rollback.Cmdlet | Should -Be 'Disable-TransportRule'
+        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Enable-TransportRule' }).Count | Should -Be 1
     }
     
     It '<Role> gets 403 with 0 Exchange calls' -TestCases @(

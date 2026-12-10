@@ -216,11 +216,20 @@ function Test-CippRequestScopedPermission {
         $Tenants = @(try { Get-Tenants -IncludeErrors } catch { @() })
 
         # Check if any granting role covers the target tenant
+        # M1: Test-CippRoleTenantScope throws on blocked-group expansion failure (fail closed)
         $TenantCovered = $false
-        foreach ($Role in $GrantingRoles) {
-            if (Test-CippRoleTenantScope -Role $Role -TenantFilter $TenantFilter -Tenants $Tenants -ApiRole $RequiredPermission) {
-                $TenantCovered = $true
-                break
+        try {
+            foreach ($Role in $GrantingRoles) {
+                if (Test-CippRoleTenantScope -Role $Role -TenantFilter $TenantFilter -Tenants $Tenants -ApiRole $RequiredPermission) {
+                    $TenantCovered = $true
+                    break
+                }
+            }
+        } catch {
+            # Tenant scope check failed (e.g., blocked group cannot be resolved) - fail closed
+            return @{
+                Allowed = $false
+                Reason  = "Authorization check failed: $($_.Exception.Message)"
             }
         }
 
