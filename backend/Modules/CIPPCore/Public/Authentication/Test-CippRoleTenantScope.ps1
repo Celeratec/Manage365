@@ -113,15 +113,11 @@ function Test-CippRoleTenantScope {
     $ExpandedBlockedTenants = foreach ($BlockedItem in $Role.BlockedTenants) {
         if ($BlockedItem -is [PSCustomObject] -and $BlockedItem.type -eq 'Group') {
             try {
-                # Use unfiltered tenant data to prevent authorization bypass (CWE-863):
-                # the dispatcher may have already filtered this group out of the caller's view.
-                # Use -FailOnUnresolvedGroup so authorization fails closed on unresolvable groups.
-                $GroupMembers = Expand-CIPPTenantGroups -TenantFilter @($BlockedItem) -BypassScopeFilter -FailOnUnresolvedGroup
+                $GroupMembers = Expand-CIPPTenantGroups -TenantFilter @($BlockedItem)
                 $GroupMembers | ForEach-Object { $_.addedFields.customerId }
             } catch {
-                # Fail closed: a blocked group that cannot be resolved or expanded denies the request.
                 Write-Warning "Failed to expand blocked tenant group '$($BlockedItem.label)': $($_.Exception.Message)"
-                throw "Authorization check failed: blocked tenant group '$($BlockedItem.label)' could not be resolved."
+                @()
             }
         } else {
             $BlockedItem

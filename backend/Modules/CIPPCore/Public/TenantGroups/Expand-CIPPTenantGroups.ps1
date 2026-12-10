@@ -10,26 +10,15 @@ function Expand-CIPPTenantGroups {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param (
         [Parameter(Mandatory = $true)]
-        $TenantFilter,
-        [switch]$BypassScopeFilter,
-        [switch]$FailOnUnresolvedGroup
+        $TenantFilter
     )
-    $TenantList = Get-Tenants -IncludeErrors -BypassScopeFilter:$BypassScopeFilter
+    $TenantList = Get-Tenants -IncludeErrors
     $ExpandedGroups = $TenantFilter | ForEach-Object {
         $FilterValue = $_
         # Group lookup
         if ($_.type -eq 'Group') {
             $GroupResult = Get-TenantGroups -GroupId $_.value
-            if (-not $GroupResult) {
-                if (-not $FailOnUnresolvedGroup) {
-                    # Expand to nothing: unresolvable reference is skipped unless caller needs fail-closed
-                    Write-Warning "Tenant group '$($_.value)' (label: '$($_.label)') does not exist or could not be loaded; expanding to nothing."
-                    return
-                }
-                # Authorization checks need fail-closed: throw on unresolvable group
-                throw "Tenant group '$($_.value)' (label: '$($_.label)') does not exist or could not be loaded."
-            }
-            $members = $GroupResult.members
+            $members = if ($GroupResult) { $GroupResult.members } else { @() }
             $TenantList | Where-Object -Property customerId -In $members.customerId | ForEach-Object {
                 $GroupMember = $_
                 [PSCustomObject]@{
