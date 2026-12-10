@@ -4840,7 +4840,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 if ($RoleName -eq 'role-array-bool') {
                     return [pscustomobject]@{
                         Role           = 'role-array-bool'
-                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        Permissions    = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
                         AllowedTenants = @([pscustomobject]@{ type = @($true); value = 'Sales' })
                         BlockedTenants = @()
                     }
@@ -4850,7 +4850,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('superadmin', 'role-array-bool')
+                $User.userRoles = @('readonly', 'role-array-bool')
                 return $User
             }
             
@@ -4896,7 +4896,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 if ($RoleName -eq 'role-array-bool-mixed') {
                     return [pscustomobject]@{
                         Role           = 'role-array-bool-mixed'
-                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        Permissions    = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
                         AllowedTenants = @([pscustomobject]@{ type = @($true); value = 'Sales' }, 'tenant-b-id')
                         BlockedTenants = @()
                     }
@@ -4906,7 +4906,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('superadmin', 'role-array-bool-mixed')
+                $User.userRoles = @('readonly', 'role-array-bool-mixed')
                 return $User
             }
             
@@ -4952,7 +4952,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 if ($RoleName -eq 'role-array-mixed') {
                     return [pscustomobject]@{
                         Role           = 'role-array-mixed'
-                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        Permissions    = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
                         AllowedTenants = @([pscustomobject]@{ type = @('x', $true); value = 'Sales' })
                         BlockedTenants = @()
                     }
@@ -4962,7 +4962,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('superadmin', 'role-array-mixed')
+                $User.userRoles = @('readonly', 'role-array-mixed')
                 return $User
             }
             
@@ -5008,7 +5008,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 if ($RoleName -eq 'role-array-mixed-literal') {
                     return [pscustomobject]@{
                         Role           = 'role-array-mixed-literal'
-                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        Permissions    = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
                         AllowedTenants = @([pscustomobject]@{ type = @('x', $true); value = 'Sales' }, 'tenant-b-id')
                         BlockedTenants = @()
                     }
@@ -5018,7 +5018,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('superadmin', 'role-array-mixed-literal')
+                $User.userRoles = @('readonly', 'role-array-mixed-literal')
                 return $User
             }
             
