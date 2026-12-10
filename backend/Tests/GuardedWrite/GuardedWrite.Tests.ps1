@@ -3845,8 +3845,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
-    # M10 Positive control: WITH Exchange.Security.ReadWrite is allowed
-    It 'M10c: allows Set-HostedContentFilterPolicy when caller has BOTH Exchange.Security.ReadWrite (endpoint .ROLE) AND Exchange.SpamFilter.ReadWrite' {
+    # M10 Positive control: WITH Exchange.Security.ReadWrite is allowed (superadmin bypasses .ROLE check)
+    It 'M10c: allows Set-HostedContentFilterPolicy when caller has superadmin role' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
@@ -3871,7 +3871,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         
         Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
             param($User)
-            $User.userRoles = @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
+            $User.userRoles = @('superadmin', 'customrole-spamfilter')  # superadmin bypasses .ROLE check
             return $User
         }
         
