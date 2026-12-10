@@ -227,16 +227,26 @@ function Test-CippRequestScopedPermission {
             $HasGroupInAllowedTenants = $false
             if ($Role.AllowedTenants -and $Role.AllowedTenants.Count -gt 0) {
                 foreach ($Item in $Role.AllowedTenants) {
-                    # PSCustomObject shape (case-insensitive, trim whitespace)
+                    # PSCustomObject shape (case-insensitive, trim whitespace, fail closed on non-string)
                     if ($Item -is [PSCustomObject] -and $Item.type) {
+                        # Fail closed: non-string type is treated as restricted (security: reject malformed data)
+                        if ($Item.type -isnot [string]) {
+                            $HasGroupInAllowedTenants = $true
+                            break
+                        }
                         $TypeValue = [string]$Item.type
                         if ($TypeValue.Trim() -ieq 'Group') {
                             $HasGroupInAllowedTenants = $true
                             break
                         }
                     }
-                    # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace)
+                    # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace, fail closed on non-string)
                     if ($Item -is [hashtable] -and $Item['type']) {
+                        # Fail closed: non-string type is treated as restricted
+                        if ($Item['type'] -isnot [string]) {
+                            $HasGroupInAllowedTenants = $true
+                            break
+                        }
                         $TypeValue = [string]$Item['type']
                         if ($TypeValue.Trim() -ieq 'Group') {
                             $HasGroupInAllowedTenants = $true

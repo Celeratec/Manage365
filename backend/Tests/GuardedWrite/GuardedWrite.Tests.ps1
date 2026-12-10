@@ -1236,17 +1236,6 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         function Get-CippRequestAllowedPermissions { , @($script:AllowedPermissions) }
         function Get-CIPPRolePermissions { param($RoleName) return $null }
         function Get-Tenants { param([switch]$IncludeErrors) return @() }
-        function Test-CIPPAccess {
-            param($Request, [switch]$TenantList)
-            if ($TenantList.IsPresent) { return @('AllTenants') }
-            # Stub: Check endpoint .ROLE (Exchange.Security.ReadWrite for ExecExoAllowlistedCmdlet)
-            # Return $false (unauthorized) if Exchange.Security.ReadWrite not in allowed list
-            if ($script:AllowedPermissions -notcontains 'Exchange.Security.ReadWrite') {
-                return $false
-            }
-            # Return generic permission object if endpoint auth passes
-            return @{ Exchange = @{ Security = @{ ReadWrite = $true } } }
-        }
         function Test-CippRequestScopedPermission {
             param($RequiredPermission, $TenantFilter, $PermissionName)
             # Stub: check if permission is in allowed list
@@ -2309,71 +2298,156 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Contain 'Get-TransportRule'
     }
 
-    # M10: Endpoint .ROLE guard tests (Exchange.Security.ReadWrite is the endpoint's .ROLE)
-    It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
-        # Set permissions: SpamFilter.ReadWrite YES, Security.ReadWrite NO (endpoint .ROLE)
-        $script:AllowedPermissions = @('Exchange.SpamFilter.ReadWrite')
-        $AuditCountBefore = @($script:AuditCalls).Count
+    # M10: Endpoint .ROLE guard tests - use REAL Test-CIPPAccess against real .ROLE metadata
+    It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
+        InModuleScope -ModuleName CIPPCore {
+            # Mock role lookup to return custom role with SpamFilter but NOT Security permission
+            Mock -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'customrole-spamfilter') {
+                    return [pscustomobject]@{
+                        Role             = 'customrole-spamfilter'
+                        Permissions      = @('Exchange.SpamFilter.ReadWrite')  # Has SpamFilter, NOT Security
+                        AllowedTenants   = @('AllTenants')
+                        BlockedTenants   = @()
+                        BlockedEndpoints = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -CommandName Get-Tenants { @([pscustomobject]@{ customerId = 'tenant-a'; defaultDomainName = 'tenanta.onmicrosoft.com' }) }
+            
+            $script:CippAccessUserContext = [pscustomobject]@{
+                User  = 'editor@example.com'
+                Roles = @('editor', 'customrole-spamfilter')
+            }
+        }
         
-        # Simulate HTTP framework .ROLE check (Exchange.Security.ReadWrite required)
-        $Request = @{
+        Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest { }
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
+        
+        # Call through REAL Test-CIPPAccess which reads .ROLE from Invoke-ExecExoAllowlistedCmdlet metadata
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
             Body    = @{
-                tenantFilter = 'contoso.onmicrosoft.com'
+                tenantFilter = 'tenant-a'
                 ticketNumber = '123456'
                 dryRun       = $false
                 Cmdlet       = 'Set-HostedContentFilterPolicy'
                 Parameters   = @{
                     Identity                      = 'CIPP Default Spam Filter Policy'
                     MarkAsSpamSpfRecordHardFail   = 'Off'
-                    MarkAsSpamFromAddressAuthFail = 'Off'
                 }
             }
-        }
-        $AccessCheck = Test-CIPPAccess -Request $Request
-        if ($AccessCheck -eq $false) {
-            $Response = [HttpResponseContext]@{ StatusCode = 403; Body = @{ Results = 'not authorized'; Status = 'Failed' } }
-        } else {
-            $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
-        }
+        } -TriggerMetadata $null
         
-        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
         $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'not authorized'
-        @($script:ExoCalls).Count | Should -Be 0
-        (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 0
+        $Response.Body.Results | Should -Match 'not authorized|Exchange.Security.ReadWrite'
+        Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
     }
 
-    It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
-        # Set permissions: TransportRule.ReadWrite YES, Security.ReadWrite NO (endpoint .ROLE)
-        $script:AllowedPermissions = @('Exchange.TransportRule.ReadWrite')
-        $AuditCountBefore = @($script:AuditCalls).Count
+    It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
+        InModuleScope -ModuleName CIPPCore {
+            Mock -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'customrole-transportrule') {
+                    return [pscustomobject]@{
+                        Role             = 'customrole-transportrule'
+                        Permissions      = @('Exchange.TransportRule.ReadWrite')  # Has TransportRule, NOT Security
+                        AllowedTenants   = @('AllTenants')
+                        BlockedTenants   = @()
+                        BlockedEndpoints = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -CommandName Get-Tenants { @([pscustomobject]@{ customerId = 'tenant-a'; defaultDomainName = 'tenanta.onmicrosoft.com' }) }
+            
+            $script:CippAccessUserContext = [pscustomobject]@{
+                User  = 'editor@example.com'
+                Roles = @('editor', 'customrole-transportrule')
+            }
+        }
         
-        # Simulate HTTP framework .ROLE check (Exchange.Security.ReadWrite required)
-        $Request = @{
+        Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest { }
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
             Body    = @{
-                tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '3281675'
+                tenantFilter = 'tenant-a'
+                ticketNumber = '123456'
                 dryRun       = $false
                 Cmdlet       = 'Set-TransportRule'
                 Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
             }
-        }
-        $AccessCheck = Test-CIPPAccess -Request $Request
-        if ($AccessCheck -eq $false) {
-            $Response = [HttpResponseContext]@{ StatusCode = 403; Body = @{ Results = 'not authorized'; Status = 'Failed' } }
-        } else {
-            $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'not authorized|Exchange.Security.ReadWrite'
+        Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+    }
+
+    # M10 Positive control: WITH Exchange.Security.ReadWrite is allowed
+    It 'M10c: allows Set-HostedContentFilterPolicy when caller has BOTH Exchange.Security.ReadWrite (endpoint .ROLE) AND Exchange.SpamFilter.ReadWrite' {
+        InModuleScope -ModuleName CIPPCore {
+            Mock -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'customrole-both') {
+                    return [pscustomobject]@{
+                        Role             = 'customrole-both'
+                        Permissions      = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants   = @('AllTenants')
+                        BlockedTenants   = @()
+                        BlockedEndpoints = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -CommandName Get-Tenants { @([pscustomobject]@{ customerId = 'tenant-a'; defaultDomainName = 'tenanta.onmicrosoft.com' }) }
+            
+            $script:CippAccessUserContext = [pscustomobject]@{
+                User  = 'editor@example.com'
+                Roles = @('editor', 'customrole-both')
+            }
         }
         
-        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
-        $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'not authorized'
-        @($script:ExoCalls).Count | Should -Be 0
-        (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 0
+        Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
+                return [pscustomobject]@{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'On' }
+            }
+            if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                return [pscustomobject]@{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+            }
+        }
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
+            Body    = @{
+                tenantFilter = 'tenant-a'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 3
     }
 
     It 'refuses transport cmdlets without Exchange.TransportRule.ReadWrite' {
@@ -4610,6 +4684,45 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
+        # LOW: Fail closed on non-string type value
+        It 'LOW: group type=$true (non-string) is treated as restricted → 403' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('role-boolean-type')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-boolean-type') {
+                    return [pscustomobject]@{
+                        Role           = 'role-boolean-type'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = $true; value = 'Sales' })  # Boolean, not string
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
         # S12: Dispatcher scope filtering (targeting tenant outside dispatcher scope)
         It 'S12: dispatcher scope tenant-a only, targeting tenant-b → 403, 0 EXO calls' {
             InModuleScope -ModuleName CIPPCore {
@@ -4663,7 +4776,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body.Results | Should -Match 'Set-HostedContentFilterPolicy requires Exchange\.SpamFilter\.ReadWrite permission for tenant-b-id\.'
+            $Response.Body.Results | Should -Match '^Set-HostedContentFilterPolicy requires Exchange\.SpamFilter\.ReadWrite permission for tenant-b-id\.$'
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
@@ -4902,9 +5015,9 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $Response2.Body.Results | Should -Match 'Exchange Online error'
     }
 
-    It 'L5: early failure audit includes Before field (LOW fix)' {
-        # LOW severity: audit trail must show Before=$null for early failures
-        # Fix: Add-CIPPGuardedWriteAudit calls include -Before $null
+    It 'L5/H16: early failure audit includes Before parameter (H16 mutant killer)' {
+        # H16: Before parameter must be PRESENT (not just $null value)
+        # Distinguish 'not passed' from '$null passed' using ParameterFilter
         
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
@@ -4913,12 +5026,18 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             }
         }
         
-        # Capture Add-CIPPGuardedWriteAudit calls
-        $script:AuditCalls = @()
+        # Mock with ParameterFilter to verify Before parameter is present
+        $script:AuditCallsWithBefore = 0
         Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit {
             param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $DryRun, $Result)
-            $script:AuditCalls += @{ Before = $Before; Result = $Result }
             return 'audit-early-fail'
+        } -ParameterFilter {
+            $PSBoundParameters.ContainsKey('Before')
+        }
+        
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit {
+            param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $DryRun, $Result)
+            return 'audit-early-fail-no-before'
         }
         
         # Request denied due to insufficient permissions (before Before read)
@@ -4934,11 +5053,11 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             }
         } -TriggerMetadata $null
         
-        # Should have audit with Before=$null
+        # Should have audit with Before parameter PRESENT (H16 killer)
         $Response.StatusCode | Should -Be 403
-        $script:AuditCalls.Count | Should -BeGreaterThan 0
-        $script:AuditCalls[0].Before | Should -Be $null
-        $script:AuditCalls[0].Result | Should -Match 'denied|requires'
+        Should -Invoke -CommandName Add-CIPPGuardedWriteAudit -ModuleName CIPPHTTP -ParameterFilter {
+            $PSBoundParameters.ContainsKey('Before') -and $Before -eq $null
+        } -Exactly 1
     }
     
     # Step C: QA and Security mutant-killing tests (from qa-3c5f/p8.Tests.ps1 and p9.Tests.ps1)
