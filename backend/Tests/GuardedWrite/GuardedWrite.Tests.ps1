@@ -3732,8 +3732,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'editor@example.com'
-                Roles = @('editor', 'customrole-spamfilter')
+                User  = 'user@example.com'
+                Roles = @('customrole-spamfilter')  # ONLY custom role, no editor base role
             }
         }
         
@@ -3754,7 +3754,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls = @()
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
@@ -3772,8 +3772,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'editor@example.com'
-                Roles = @('editor', 'customrole-transportrule')
+                User  = 'user@example.com'
+                Roles = @('customrole-transportrule')  # ONLY custom role, no editor base role
             }
         }
         
@@ -3794,7 +3794,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls = @()
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
@@ -3813,8 +3813,8 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     It 'M10c: allows Set-HostedContentFilterPolicy when caller has BOTH Exchange.Security.ReadWrite (endpoint .ROLE) AND Exchange.SpamFilter.ReadWrite' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'editor@example.com'
-                Roles = @('editor', 'customrole-both')
+                User  = 'user@example.com'
+                Roles = @('customrole-both')  # ONLY custom role with both permissions
             }
         }
         
@@ -3835,7 +3835,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls = @()
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
@@ -4987,13 +4987,21 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
 
     It 'L5/H16: early failure audit includes Before parameter (H16 mutant killer)' {
         # H16: Before parameter must be PRESENT (not just $null value)
-        # Distinguish 'not passed' from '$null passed' using ParameterFilter
+        # Verify that Add-CIPPGuardedWriteAudit is called with -Before explicitly (even if $null)
         
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
                 User  = 'readonly@example.com'
                 Roles = @('readonly')
             }
+        }
+        
+        # Capture audit calls to verify Before parameter
+        $script:AuditCallParams = @()
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit {
+            param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $DryRun, $Result)
+            $script:AuditCallParams += $PSBoundParameters
+            return 'audit-1'
         }
         
         # Request denied due to insufficient permissions (before Before read)
@@ -5009,11 +5017,11 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             }
         } -TriggerMetadata $null
         
-        # Should have audit with Before parameter PRESENT (H16 killer)
+        # H16: Verify Before parameter is PRESENT in audit call (even if $null)
         $Response.StatusCode | Should -Be 403
-        Should -Invoke -CommandName Add-CIPPGuardedWriteAudit -ModuleName CIPPHTTP -ParameterFilter {
-            $PSBoundParameters.ContainsKey('Before')
-        } -Exactly 1
+        $script:AuditCallParams.Count | Should -BeGreaterThan 0
+        $script:AuditCallParams[0].ContainsKey('Before') | Should -BeTrue
+        $script:AuditCallParams[0].Before | Should -Be $null
     }
     
     # Step C: QA and Security mutant-killing tests (from qa-3c5f/p8.Tests.ps1 and p9.Tests.ps1)
