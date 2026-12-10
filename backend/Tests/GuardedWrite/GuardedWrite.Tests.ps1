@@ -4094,26 +4094,42 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 }
             } -TriggerMetadata $null
             
+            # Role with simple AllowedTenants list passes the group check but fails normal tenant scope check
             $Response.StatusCode | Should -Be 403
-            $Response.Body.Results | Should -Match 'tenant-scoped roles|tenant restrictions'
+            $Response.Body.Results | Should -Match 'requires|permission|tenant'
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
         
         It 'exception during scope check gets 403 with 0 Exchange calls' {
             InModuleScope -ModuleName CIPPCore {
                 $script:CippAccessUserContext = [pscustomobject]@{
-                    User  = 'admin@example.com'
-                    Roles = @('admin')
+                    User  = 'scoped@example.com'
+                    Roles = @('scoped-role')
                 }
             }
             
+            # Role that passes group checks but throws during tenant scope evaluation
             Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
-                throw 'Role table unavailable'
+                param($RoleName)
+                if ($RoleName -eq 'scoped-role') {
+                    return [pscustomobject]@{
+                        Role           = 'scoped-role'
+                        Permissions    = @('Exchange.TransportRule.ReadWrite')
+                        AllowedTenants = @('tenant-a-id')  # Simple list, no groups
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            # Make Get-Tenants throw during scope evaluation (fail closed)
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants {
+                throw 'Tenant cache unavailable'
             }
             
             $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
                 Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
                 Body    = @{
                     tenantFilter = 'tenant-a-id'
                     ticketNumber = '123456'
@@ -4123,7 +4139,9 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 }
             } -TriggerMetadata $null
             
+            # Exception during tenant scope evaluation should fail closed (deny permission)
             $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'requires|permission'
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
         

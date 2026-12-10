@@ -212,20 +212,30 @@ function Test-CippRequestScopedPermission {
             }
         }
 
-        # Deny scoped roles: roles with tenant restrictions cannot use guarded Exchange writes
-        # until shared authorization infrastructure supports group expansion (future PR).
-        # Fail closed: any role with blocked tenants, blocked groups, or allowed-tenant
-        # restrictions that cannot be evaluated without group helpers must be denied.
+        # Deny scoped roles with tenant restrictions that cannot be safely evaluated:
+        # - ANY blocked tenants (literal or group) - cannot evaluate without proper group expansion
+        # - ANY tenant groups in AllowedTenants - cannot expand groups without infrastructure
+        # Roles with simple AllowedTenants lists (literal tenant IDs only) can proceed to 
+        # normal Test-CippRoleTenantScope evaluation.
         foreach ($Role in $GrantingRoles) {
+            # Check for blocked tenants (any entry, literal or group, is a problem)
             $HasBlockedTenants = $Role.BlockedTenants -and $Role.BlockedTenants.Count -gt 0
-            $HasAllowedRestrictions = $Role.AllowedTenants -and 
-                                     $Role.AllowedTenants.Count -gt 0 -and 
-                                     $Role.AllowedTenants -notcontains 'AllTenants'
             
-            if ($HasBlockedTenants -or $HasAllowedRestrictions) {
+            # Check for tenant groups in AllowedTenants
+            $HasGroupInAllowedTenants = $false
+            if ($Role.AllowedTenants -and $Role.AllowedTenants.Count -gt 0) {
+                foreach ($Item in $Role.AllowedTenants) {
+                    if ($Item -is [PSCustomObject] -and $Item.type -eq 'Group') {
+                        $HasGroupInAllowedTenants = $true
+                        break
+                    }
+                }
+            }
+            
+            if ($HasBlockedTenants -or $HasGroupInAllowedTenants) {
                 return @{
                     Allowed = $false
-                    Reason  = "$PermissionName is not available for tenant-scoped roles until group authorization is implemented. Role '$($Role.Role)' has tenant restrictions."
+                    Reason  = "$PermissionName is not available for roles with blocked tenants or tenant groups until group authorization is implemented. Role '$($Role.Role)' has tenant restrictions."
                 }
             }
         }
