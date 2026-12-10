@@ -2132,7 +2132,6 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $EndpointContent | Should -Not -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
     }
 
-
     It 'rejects Set-HostedContentFilterPolicy with invalid Identity at endpoint level and returns 400' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
