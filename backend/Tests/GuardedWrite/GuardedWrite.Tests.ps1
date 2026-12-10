@@ -2054,33 +2054,36 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
     It 'flags rollback as incomplete when NO requested keys are present in Before (W3)' {
         # Policy with NO ASF settings at all
         $OriginalHostedContentFilter = $script:HostedContentFilterPolicy
-        $script:HostedContentFilterPolicy = [pscustomobject]@{
-            Identity                      = 'CIPP Default Spam Filter Policy'
-            AllowedSenders                = @()
-            BlockedSenderDomains          = @()
-        }
-        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
-            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
-            Body    = @{
-                tenantFilter = 'contoso.onmicrosoft.com'
-                ticketNumber = '123456'
-                dryRun       = $true
-                Cmdlet       = 'Set-HostedContentFilterPolicy'
-                Parameters   = @{
-                    Identity                      = 'CIPP Default Spam Filter Policy'
-                    MarkAsSpamSpfRecordHardFail   = 'Off'
-                    IncreaseScoreWithImageLinks   = 'Test'
-                }
+        try {
+            $script:HostedContentFilterPolicy = [pscustomobject]@{
+                Identity                      = 'CIPP Default Spam Filter Policy'
+                AllowedSenders                = @()
+                BlockedSenderDomains          = @()
             }
-        } -TriggerMetadata $null
-        $script:HostedContentFilterPolicy = $OriginalHostedContentFilter
-        $Response.StatusCode | Should -Be 200
-        $Response.Body.Rollback | Should -Not -BeNullOrEmpty
-        $Response.Body.Rollback.RollbackIncomplete | Should -BeTrue
-        $Response.Body.Rollback.MissingKeys.Count | Should -Be 2
-        $Response.Body.Rollback.MissingKeys | Should -Contain 'MarkAsSpamSpfRecordHardFail'
-        $Response.Body.Rollback.MissingKeys | Should -Contain 'IncreaseScoreWithImageLinks'
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                      = 'CIPP Default Spam Filter Policy'
+                        MarkAsSpamSpfRecordHardFail   = 'Off'
+                        IncreaseScoreWithImageLinks   = 'Test'
+                    }
+                }
+            } -TriggerMetadata $null
+            $Response.StatusCode | Should -Be 200
+            $Response.Body.Rollback | Should -Not -BeNullOrEmpty
+            $Response.Body.Rollback.RollbackIncomplete | Should -BeTrue
+            $Response.Body.Rollback.MissingKeys.Count | Should -Be 2
+            $Response.Body.Rollback.MissingKeys | Should -Contain 'MarkAsSpamSpfRecordHardFail'
+            $Response.Body.Rollback.MissingKeys | Should -Contain 'IncreaseScoreWithImageLinks'
+        } finally {
+            $script:HostedContentFilterPolicy = $OriginalHostedContentFilter
+        }
     }
 
     It 'makes zero New-ExoRequest calls when SpamFilter permission is denied (X01)' {
@@ -3188,6 +3191,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
             'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite'
         )
         function Get-CippHttpPermissions { $script:PermissionUniverse }
+        function Get-CIPPRolePermissions { param($RoleName) return $null }
         
         # Dot-source REAL authentication functions (not stubs)
         . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
