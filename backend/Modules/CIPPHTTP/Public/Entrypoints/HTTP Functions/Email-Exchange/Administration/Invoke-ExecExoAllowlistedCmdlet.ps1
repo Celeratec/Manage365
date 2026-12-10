@@ -49,23 +49,134 @@ function Invoke-ExecExoAllowlistedCmdlet {
         return [HttpResponseContext]@{ StatusCode = $Code; Body = @{ Results = $Plan.Reason; Status = 'Failed'; AuditId = $AuditId } }
     }
 
+    # Helper function to check if user has a specific permission scoped to the target tenant
+    function Test-CippExoPermissionScope {
+        param(
+            [Parameter(Mandatory = $true)]
+            [string]$RequiredPermission,
+            
+            [Parameter(Mandatory = $true)]
+            [string]$TenantFilter,
+            
+            [Parameter(Mandatory = $true)]
+            [string]$PermissionName
+        )
+        
+        if (-not $script:CippAccessUserContext) {
+            return @{ Allowed = $false; Reason = "Access context not available. $PermissionName permission cannot be verified." }
+        }
+        
+        $UserRoles = @($script:CippAccessUserContext.Roles | Where-Object { $_ })
+        if ($UserRoles.Count -eq 0) {
+            return @{ Allowed = $false; Reason = "No roles found. $RequiredPermission permission is required." }
+        }
+        
+        # Load base roles configuration
+        if (-not $script:CIPPBaseRoles) {
+            $script:CIPPBaseRoles = [System.IO.File]::ReadAllText((Join-Path $env:CIPPRootPath 'Config\cipp-roles.json')) | ConvertFrom-Json
+        }
+        $DefaultRoles = @('superadmin', 'admin', 'editor', 'readonly', 'anonymous', 'authenticated')
+        
+        # Determine base role
+        $BaseRole = $null
+        if ($UserRoles -contains 'superadmin') {
+            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'superadmin' } | Select-Object -First 1
+        } elseif ($UserRoles -contains 'admin') {
+            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'admin' } | Select-Object -First 1
+        } elseif ($UserRoles -contains 'editor') {
+            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'editor' } | Select-Object -First 1
+        } elseif ($UserRoles -contains 'readonly') {
+            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'readonly' } | Select-Object -First 1
+        }
+        
+        # Check base role permission
+        if ($null -ne $BaseRole) {
+            $BaseRoleAllowed = $false
+            foreach ($Include in $BaseRole.Value.include) {
+                if ($RequiredPermission -like $Include) {
+                    $BaseRoleAllowed = $true
+                    break
+                }
+            }
+            foreach ($Exclude in $BaseRole.Value.exclude) {
+                if ($RequiredPermission -like $Exclude) {
+                    $BaseRoleAllowed = $false
+                    break
+                }
+            }
+            if (-not $BaseRoleAllowed) {
+                return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require $RequiredPermission." }
+            }
+            
+            # For superadmin and admin, bypass tenant-specific checks
+            if ($BaseRole.Name -in @('superadmin', 'admin')) {
+                return @{ Allowed = $true; Reason = $null }
+            }
+        }
+        
+        # Check custom roles with tenant scoping
+        $CustomRoles = $UserRoles | Where-Object { $DefaultRoles -notcontains $_ }
+        if ($CustomRoles.Count -gt 0) {
+            # Build permission set from custom roles
+            $PermissionSet = foreach ($CustomRole in $CustomRoles) {
+                try {
+                    Get-CIPPRolePermissions -RoleName $CustomRole
+                } catch {
+                    Write-Warning "Failed to get permissions for role '$CustomRole': $($_.Exception.Message)"
+                }
+            }
+            
+            # Find roles that grant the required permission
+            $GrantingRoles = @(foreach ($Role in $PermissionSet) {
+                if (@($Role.Permissions).Where({ $_ -match [regex]::Escape($RequiredPermission) }, 'First').Count -gt 0) { $Role }
+            })
+            
+            if ($GrantingRoles.Count -eq 0) {
+                return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require $RequiredPermission." }
+            }
+            
+            # Load tenants list for scope resolution
+            $Tenants = @(try { Get-Tenants -IncludeErrors } catch { @() })
+            
+            # Check if any granting role covers the target tenant
+            $TenantCovered = $false
+            foreach ($Role in $GrantingRoles) {
+                if (Test-CippRoleTenantScope -Role $Role -TenantFilter $TenantFilter -Tenants $Tenants -ApiRole $RequiredPermission) {
+                    $TenantCovered = $true
+                    break
+                }
+            }
+            
+            if (-not $TenantCovered) {
+                # Determine tenant name for error message
+                $TenantName = if ($TenantFilter -eq 'AllTenants') {
+                    'all tenants'
+                } else {
+                    $Tenant = $Tenants | Where-Object { $_.customerId -eq $TenantFilter -or $_.defaultDomainName -eq $TenantFilter } | Select-Object -First 1
+                    $Tenant.defaultDomainName ?? $TenantFilter
+                }
+                return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require $RequiredPermission for $TenantName." }
+            }
+        }
+        
+        return @{ Allowed = $true; Reason = $null }
+    }
+
+    # Check Exchange.TransportRule.ReadWrite permission with tenant scope
     if ($Cmdlet -in $TransportCmdlets) {
-        $Permissions = Get-CippRequestAllowedPermissions
-        if ($null -eq $Permissions) { $Permissions = @() }
-        if ($Permissions -notcontains 'Exchange.TransportRule.ReadWrite') {
-            $Reason = 'Transport-rule cmdlets through ExecExoAllowlistedCmdlet require Exchange.TransportRule.ReadWrite.'
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
-            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
+        $PermCheck = Test-CippExoPermissionScope -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Transport-rule'
+        if (-not $PermCheck.Allowed) {
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
     }
 
+    # Check Exchange.SpamFilter.ReadWrite permission with tenant scope
     if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
-        $Permissions = Get-CippRequestAllowedPermissions
-        if ($null -eq $Permissions) { $Permissions = @() }
-        if ($Permissions -notcontains 'Exchange.SpamFilter.ReadWrite') {
-            $Reason = 'Set-HostedContentFilterPolicy through ExecExoAllowlistedCmdlet requires Exchange.SpamFilter.ReadWrite.'
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
-            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
+        $PermCheck = Test-CippExoPermissionScope -RequiredPermission 'Exchange.SpamFilter.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Set-HostedContentFilterPolicy'
+        if (-not $PermCheck.Allowed) {
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
     }
 
@@ -141,9 +252,15 @@ function Invoke-ExecExoAllowlistedCmdlet {
             return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
         if ($Cmdlet -in @('Enable-TransportRule', 'Disable-TransportRule')) {
-            $Rollback = @{
-                Cmdlet     = $(if ($Cmdlet -eq 'Enable-TransportRule') { 'Disable-TransportRule' } else { 'Enable-TransportRule' })
-                Parameters = @{ Identity = $Plan.Parameters.Identity }
+            # Derive rollback from actual Before state, not from requested action
+            # If rule is already in requested state, there's no state change to roll back
+            $BeforeState = [string]$Before.State
+            $RequestedAction = if ($Cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
+            if ($BeforeState -ne $RequestedAction) {
+                $Rollback = @{
+                    Cmdlet     = $(if ($BeforeState -eq 'Enabled') { 'Enable-TransportRule' } else { 'Disable-TransportRule' })
+                    Parameters = @{ Identity = $Plan.Parameters.Identity }
+                }
             }
         }
     }
@@ -279,6 +396,17 @@ function Invoke-ExecExoAllowlistedCmdlet {
                 $AfterReadError = 'Could not read state after Set-HostedContentFilterPolicy: no policy returned.'
             }
         }
+        
+        # For Set-HostedContentFilterPolicy, if After read failed, the Set may not have executed
+        if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $AfterReadError) {
+            $Reason = "Write may not have completed: $AfterReadError"
+            Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Gate.Tenant -message $Reason -Sev 'Error'
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -After $After -DryRun $false -Result $Reason
+            $Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before; After = $After; AfterReadError = $AfterReadError }
+            if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::InternalServerError; Body = $Body }
+        }
+        
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."
         Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Gate.Tenant -message $Summary -Sev 'Info'
         $AuditResult = if ($AfterReadError) { "Success (After read failed: $AfterReadError)" } else { 'Success' }
