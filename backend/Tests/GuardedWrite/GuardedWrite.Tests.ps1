@@ -3300,6 +3300,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         
         # Mock New-ExoRequest for endpoint testing
         $script:RealModuleExoCalls = @()
+        $script:RuleState = @{ Mode = 'Audit'; State = 'Disabled' }  # Track rule state
         Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
             param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
             $script:RealModuleExoCalls += [pscustomobject]@{ Cmdlet = $cmdlet; Params = $cmdParams; Tenant = $tenantid }
@@ -3316,35 +3317,42 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                 }
             }
             if ($cmdlet -eq 'Get-TransportRule') {
-                return [pscustomobject]@{
+                # Return array of all rules with current state
+                return @([pscustomobject]@{
                     Identity = 'RuleA'
                     Name     = 'RuleA'
                     Guid     = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
                     Priority = 0
-                    State    = 'Disabled'  # Disabled by default so Enable generates Disable rollback
-                    Mode     = 'Audit'
-                }
+                    State    = $script:RuleState.State
+                    Mode     = $script:RuleState.Mode
+                })
             }
             if ($cmdlet -eq 'Set-TransportRule') {
+                # Update tracked state
+                if ($cmdParams.ContainsKey('Mode')) { $script:RuleState.Mode = $cmdParams.Mode }
                 return [pscustomobject]@{
                     Identity = $cmdParams.Identity
-                    Mode     = $cmdParams.Mode
+                    Mode     = $script:RuleState.Mode
                 }
             }
             if ($cmdlet -eq 'Enable-TransportRule' -or $cmdlet -eq 'Disable-TransportRule') {
+                # Update tracked state
+                $script:RuleState.State = if ($cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
                 return [pscustomobject]@{
                     Identity = $cmdParams.Identity
-                    State    = if ($cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
+                    State    = $script:RuleState.State
                 }
             }
             return $null
         }
         
-        # Mock storage/IO dependencies in CIPPCore
+        # Mock storage/IO dependencies in CIPPCore and CIPPHTTP
         Mock -ModuleName CIPPCore -CommandName Get-CIPPTable { [pscustomobject]@{ Name = 'MockTable' } }
         Mock -ModuleName CIPPCore -CommandName Add-CIPPAzDataTableEntity { }
         Mock -ModuleName CIPPCore -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
         Mock -ModuleName CIPPCore -CommandName Write-LogMessage { }
+        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
         Mock -ModuleName CIPPCore -CommandName Get-CippException { [pscustomobject]@{ NormalizedError = 'error' } }
         Mock -ModuleName CIPPCore -CommandName Get-Tenants {
             @(
@@ -3359,12 +3367,20 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         foreach ($Mod in @('CIPPCore', 'CIPPHTTP')) {
             Mock -ModuleName $Mod -CommandName Test-CIPPGuardedWriteRequest {
                 param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
+                # Determine WhatIf from dryRun property
+                $WhatIfValue = if ($Request.Body.PSObject.Properties['dryRun']) {
+                    [bool]$Request.Body.dryRun
+                } elseif ($Request.Body.ContainsKey('dryRun')) {
+                    [bool]$Request.Body.dryRun
+                } else {
+                    $DefaultDryRun.IsPresent
+                }
                 return [pscustomobject]@{
                     Ok     = $true
                     Tenant = $Request.Body.tenantFilter
                     Ticket = $Request.Body.ticketNumber
                     Caller = $Request.Headers.'x-ms-client-principal-name'
-                    WhatIf = if ($Request.Body.PSObject.Properties.Name -contains 'dryRun') { [bool]$Request.Body.dryRun } else { $DefaultDryRun.IsPresent }
+                    WhatIf = $WhatIfValue
                 }
             }
         }
@@ -3372,6 +3388,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     
     BeforeEach {
         $script:RealModuleExoCalls = @()
+        $script:RuleState = @{ Mode = 'Audit'; State = 'Disabled' }
     }
     
     It 'superadmin is allowed for Set-HostedContentFilterPolicy' {
