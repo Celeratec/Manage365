@@ -26718,7 +26718,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        "x-cipp-role": "Exchange.Security.ReadWrite"
       }
     },
     "/api/ExecExpirePassword": {

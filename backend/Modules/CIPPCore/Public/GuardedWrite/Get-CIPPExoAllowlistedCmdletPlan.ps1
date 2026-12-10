@@ -509,7 +509,7 @@ function Get-CIPPExoAllowlistedCmdletPlan {
         )
         foreach ($Key in $NonIdentityKeys) {
             if ($Key -notin $ASFParams) {
-                return [pscustomobject]@{ Allowed = $false; Reason = "$Key is not allowed for Set-HostedContentFilterPolicy." }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key is not allowed on Set-HostedContentFilterPolicy." }
             }
             $Val = $Incoming[$Key]
             if ($Val -isnot [string]) {

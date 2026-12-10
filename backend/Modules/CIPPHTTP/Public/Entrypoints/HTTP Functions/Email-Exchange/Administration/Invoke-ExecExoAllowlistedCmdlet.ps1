@@ -3,7 +3,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
     .FUNCTIONALITY
         Entrypoint
     .ROLE
-        Exchange.SpamFilter.ReadWrite
+        Exchange.Security.ReadWrite
     .DESCRIPTION
         Runs one allowlisted Exchange cmdlet. Any other cmdlet or parameter returns 403 and is audited. Requires tenantFilter, ticketNumber (6 to 8 digits), and dryRun.
         Set-Mailbox: Identity and CustomAttribute1 through CustomAttribute15.
@@ -52,6 +52,15 @@ function Invoke-ExecExoAllowlistedCmdlet {
         $Permissions = @(Get-CippRequestAllowedPermissions)
         if ($Permissions -notcontains 'Exchange.TransportRule.ReadWrite') {
             $Reason = 'Transport-rule cmdlets through ExecExoAllowlistedCmdlet require Exchange.TransportRule.ReadWrite.'
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
+        }
+    }
+
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
+        $Permissions = @(Get-CippRequestAllowedPermissions)
+        if ($Permissions -notcontains 'Exchange.SpamFilter.ReadWrite') {
+            $Reason = 'Set-HostedContentFilterPolicy through ExecExoAllowlistedCmdlet requires Exchange.SpamFilter.ReadWrite.'
             $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
             return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
@@ -167,13 +176,29 @@ function Invoke-ExecExoAllowlistedCmdlet {
     # Build rollback payload from Before values for changed parameters
     if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -ne $Before) {
         $RollbackParams = @{ Identity = $Plan.Parameters.Identity }
+        $MissingKeys = @()
         foreach ($Key in $Plan.Parameters.Keys) {
-            if ($Key -ne 'Identity' -and $null -ne $Before.$Key) {
-                $RollbackParams[$Key] = [string]$Before.$Key
+            if ($Key -ne 'Identity') {
+                if ($null -ne $Before.$Key) {
+                    $RollbackParams[$Key] = [string]$Before.$Key
+                } else {
+                    $MissingKeys += $Key
+                }
             }
         }
         if ($RollbackParams.Count -gt 1) {
             $Rollback = @{ Cmdlet = 'Set-HostedContentFilterPolicy'; Parameters = $RollbackParams }
+            if ($MissingKeys.Count -gt 0) {
+                $Rollback.RollbackIncomplete = $true
+                $Rollback.MissingKeys = $MissingKeys
+            }
+        } elseif ($MissingKeys.Count -gt 0) {
+            $Rollback = @{
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = $Plan.Parameters.Identity }
+                RollbackIncomplete = $true
+                MissingKeys = $MissingKeys
+            }
         }
     }
     # Note: Set-HostedContentFilterPolicy has no weaker-protection guard (unlike ExecCustomMailFilterPolicy).
