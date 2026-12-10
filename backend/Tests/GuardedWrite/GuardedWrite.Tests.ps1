@@ -2402,6 +2402,52 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $Response2.Body.Rollback.Cmdlet | Should -Be 'Enable-TransportRule'
     }
     
+    It 'Enable-TransportRule on already-Enabled rule returns no rollback' {
+        # Rule is already Enabled
+        $script:TransportRules = @(
+            [pscustomobject]@{ Name = 'RuleA'; Guid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Identity = 'RuleA'; Priority = 0; State = 'Enabled'; Mode = 'Audit'; RuleErrorAction = 'Ignore' }
+        )
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{}
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Enable-TransportRule'
+                Parameters   = @{ Identity = 'RuleA' }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        # No state change, so no rollback needed
+        $Response.Body.Rollback | Should -BeNullOrEmpty
+    }
+    
+    It 'Disable-TransportRule on already-Disabled rule returns no rollback' {
+        # Rule is already Disabled
+        $script:TransportRules = @(
+            [pscustomobject]@{ Name = 'RuleA'; Guid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Identity = 'RuleA'; Priority = 0; State = 'Disabled'; Mode = 'Audit'; RuleErrorAction = 'Ignore' }
+        )
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{}
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Disable-TransportRule'
+                Parameters   = @{ Identity = 'RuleA' }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        # No state change, so no rollback needed
+        $Response.Body.Rollback | Should -BeNullOrEmpty
+    }
+    
     It 'returns whole list Before/After for Priority changes' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3228,6 +3274,12 @@ Describe 'GuardedWrite config path resolution (Freshdesk #3280061)' {
 
 Describe 'Real module integration: scoped permission check in CIPPCore' {
     BeforeAll {
+        # Define required types
+        class HttpResponseContext { [int]$StatusCode; [object]$Body; [object]$Headers }
+        $Accelerators = [PowerShell].Assembly.GetType('System.Management.Automation.TypeAccelerators')
+        if (-not $Accelerators::Get.ContainsKey('HttpStatusCode')) { $Accelerators::Add('HttpStatusCode', [System.Net.HttpStatusCode]) }
+        if (-not $Accelerators::Get.ContainsKey('HttpResponseContext')) { $Accelerators::Add('HttpResponseContext', [HttpResponseContext]) }
+        
         $RepoRoot = (Get-Item $PSScriptRoot).Parent.Parent.FullName
         
         # Import real CIPPCore module
@@ -3278,16 +3330,16 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             )
         }
         
-        # Mock Test-CIPPGuardedWriteRequest to bypass the full auth flow
+        # Mock Test-CIPPGuardedWriteRequest to bypass rate limiting and tenant selection
         # The access context will be set via InModuleScope in each test
         Mock -ModuleName CIPPCore -CommandName Test-CIPPGuardedWriteRequest {
             param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
             return [pscustomobject]@{
-                Allowed = $true
-                Tenant  = $Request.Body.tenantFilter
-                Ticket  = $Request.Body.ticketNumber
-                Caller  = $Request.Headers.'x-ms-client-principal-name'
-                WhatIf  = if ($Request.Body.PSObject.Properties.Name -contains 'dryRun') { [bool]$Request.Body.dryRun } else { $DefaultDryRun.IsPresent }
+                Ok     = $true
+                Tenant = $Request.Body.tenantFilter
+                Ticket = $Request.Body.ticketNumber
+                Caller = $Request.Headers.'x-ms-client-principal-name'
+                WhatIf = if ($Request.Body.PSObject.Properties.Name -contains 'dryRun') { [bool]$Request.Body.dryRun } else { $DefaultDryRun.IsPresent }
             }
         }
     }
@@ -3667,6 +3719,55 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         
         $Response.StatusCode | Should -Be 200
         $script:RealModuleExoCalls.Count | Should -BeGreaterThan 0
+    }
+    
+    It 'Set call with non-terminating error from New-ExoRequest returns non-200 (proves -ErrorAction Stop is required)' {
+        InModuleScope -ModuleName CIPPCore {
+            $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') }
+        }
+        
+        # Mock New-ExoRequest to write a non-terminating error for Set-HostedContentFilterPolicy
+        Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
+            $script:RealModuleExoCalls += [pscustomobject]@{ Cmdlet = $cmdlet; Params = $cmdParams; Tenant = $tenantid }
+            
+            if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                # Simulate a non-terminating error (would only be caught with -ErrorAction Stop)
+                Write-Error "Exchange refused the request" -ErrorAction Continue
+                return $null
+            }
+            if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
+                return [pscustomobject]@{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'On'
+                }
+            }
+            return $null
+        }
+        
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{
+                'x-ms-client-principal'      = 'admin@example.com'
+                'x-ms-client-principal-name' = 'admin@example.com'
+            }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
+        
+        # With -ErrorAction Stop, the error should be caught and return non-200
+        $Response.StatusCode | Should -Not -Be 200
+        $Response.Body.Status | Should -Be 'Failed'
     }
     
     AfterAll {
