@@ -64,7 +64,7 @@ function Test-CippRequestScopedPermission {
     if (-not $script:CIPPBaseRoles) {
         try {
             if ($env:CIPPRootPath) {
-                $BaseRolesPath = Join-Path $env:CIPPRootPath 'Config\cipp-roles.json'
+                $BaseRolesPath = Join-Path $env:CIPPRootPath 'Config' | Join-Path -ChildPath 'cipp-roles.json'
                 if (Test-Path $BaseRolesPath) {
                     $script:CIPPBaseRoles = [System.IO.File]::ReadAllText($BaseRolesPath) | ConvertFrom-Json
                 }
