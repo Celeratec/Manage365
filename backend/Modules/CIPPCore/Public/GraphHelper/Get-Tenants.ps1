@@ -14,8 +14,7 @@ function Get-Tenants {
         [switch]$SkipDomains,
         [switch]$TriggerRefresh,
         [switch]$CleanOld,
-        [string]$TenantFilter,
-        [switch]$BypassScopeFilter
+        [string]$TenantFilter
     )
 
     $TenantsTable = Get-CippTable -tablename 'Tenants'
@@ -299,9 +298,7 @@ function Get-Tenants {
     # $null means unrestricted; any non-null scope filters, so a restricted caller whose scope
     # resolved to zero tenants gets an empty list back rather than every tenant (an empty array
     # is falsy, so a plain truthiness check would silently skip the narrowing).
-    # -BypassScopeFilter skips this check: used for evaluating role blocked groups against
-    # unfiltered data to prevent authorization bypass (CWE-863).
-    $Scoped = -not $BypassScopeFilter -and $script:CippAllowedTenantsStorage -and $null -ne $script:CippAllowedTenantsStorage.Value
+    $Scoped = $script:CippAllowedTenantsStorage -and $null -ne $script:CippAllowedTenantsStorage.Value
     $Tenants = foreach ($Tenant in $IncludedTenantsCache) {
         if ($Scoped -and $script:CippAllowedTenantsStorage.Value -notcontains $Tenant.customerId) { continue }
         if ($null -ne $Tenant.defaultDomainName -and ($Tenant.defaultDomainName -notmatch 'Domain Error' -or $IncludeAll.IsPresent)) { $Tenant }
