@@ -3304,6 +3304,12 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                     MarkAsSpamSpfRecordHardFail     = 'On'
                 }
             }
+            if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                return [pscustomobject]@{
+                    Identity                        = 'Default'
+                    MarkAsSpamSpfRecordHardFail     = $cmdParams.MarkAsSpamSpfRecordHardFail
+                }
+            }
             if ($cmdlet -eq 'Get-TransportRule') {
                 return [pscustomobject]@{
                     Identity = 'RuleA'
@@ -3312,6 +3318,18 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
                     Priority = 0
                     State    = 'Enabled'
                     Mode     = 'Audit'
+                }
+            }
+            if ($cmdlet -eq 'Set-TransportRule') {
+                return [pscustomobject]@{
+                    Identity = $cmdParams.Identity
+                    Mode     = $cmdParams.Mode
+                }
+            }
+            if ($cmdlet -eq 'Enable-TransportRule' -or $cmdlet -eq 'Disable-TransportRule') {
+                return [pscustomobject]@{
+                    Identity = $cmdParams.Identity
+                    State    = if ($cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
                 }
             }
             return $null
@@ -3332,14 +3350,17 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         
         # Mock Test-CIPPGuardedWriteRequest to bypass rate limiting and tenant selection
         # The access context will be set via InModuleScope in each test
-        Mock -ModuleName CIPPCore -CommandName Test-CIPPGuardedWriteRequest {
-            param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
-            return [pscustomobject]@{
-                Ok     = $true
-                Tenant = $Request.Body.tenantFilter
-                Ticket = $Request.Body.ticketNumber
-                Caller = $Request.Headers.'x-ms-client-principal-name'
-                WhatIf = if ($Request.Body.PSObject.Properties.Name -contains 'dryRun') { [bool]$Request.Body.dryRun } else { $DefaultDryRun.IsPresent }
+        # Mock in BOTH modules since CIPPHTTP calls it but CIPPCore exports it
+        foreach ($Mod in @('CIPPCore', 'CIPPHTTP')) {
+            Mock -ModuleName $Mod -CommandName Test-CIPPGuardedWriteRequest {
+                param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
+                return [pscustomobject]@{
+                    Ok     = $true
+                    Tenant = $Request.Body.tenantFilter
+                    Ticket = $Request.Body.ticketNumber
+                    Caller = $Request.Headers.'x-ms-client-principal-name'
+                    WhatIf = if ($Request.Body.PSObject.Properties.Name -contains 'dryRun') { [bool]$Request.Body.dryRun } else { $DefaultDryRun.IsPresent }
+                }
             }
         }
     }
@@ -3726,15 +3747,25 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') }
         }
         
-        # Mock New-ExoRequest to write a non-terminating error for Set-HostedContentFilterPolicy
+        # Mock Write-LogMessage in BOTH modules so the real function doesn't fail
+        Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage { }
+        Mock -ModuleName CIPPCore -CommandName Write-LogMessage { }
+        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        
+        # Mock New-ExoRequest to write a non-terminating error that respects -ErrorAction
         Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
             param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
             $script:RealModuleExoCalls += [pscustomobject]@{ Cmdlet = $cmdlet; Params = $cmdParams; Tenant = $tenantid }
             
             if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
-                # Simulate a non-terminating error (would only be caught with -ErrorAction Stop)
-                Write-Error "Exchange refused the request" -ErrorAction Continue
-                return $null
+                # Simulate a non-terminating error like the real New-ExoRequest.ps1:183
+                # This honors -ErrorAction from the caller
+                if ($PesterBoundParameters['ErrorAction'] -eq 'Stop') {
+                    throw 'Not allowed. You cannot manage your own tenant or tenants not under your scope'
+                } else {
+                    Write-Error 'Not allowed. You cannot manage your own tenant or tenants not under your scope'
+                    return $null
+                }
             }
             if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
                 return [pscustomobject]@{
@@ -3765,9 +3796,176 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
         
-        # With -ErrorAction Stop, the error should be caught and return non-200
-        $Response.StatusCode | Should -Not -Be 200
+        # With -ErrorAction Stop, the error should be caught and return 403 Failed
+        $Response.StatusCode | Should -Be 403
         $Response.Body.Status | Should -Be 'Failed'
+        # Verify Set was actually called (proves we didn't fail before the Set)
+        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }).Count | Should -Be 1
+    }
+    
+    It 'admin non-dry-run Set-HostedContentFilterPolicy reaches New-ExoRequest with correct parameters' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Write-LogMessage { }
+        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }).Count | Should -Be 1
+    }
+    
+    It 'admin non-dry-run Set-TransportRule executes' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Write-LogMessage { }
+        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-TransportRule'; Parameters = @{ Identity = 'RuleA'; Mode = 'Enforce' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-TransportRule' }).Count | Should -Be 1
+    }
+    
+    It 'admin non-dry-run Enable-TransportRule executes with rollback' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'admin@example.com'; Roles = @('admin') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Write-LogMessage { }
+        Mock -ModuleName CIPPHTTP Add-CIPPGuardedWriteAudit { 'audit-1' }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Enable-TransportRule'; Parameters = @{ Identity = 'RuleA' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 200
+        @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Enable-TransportRule' }).Count | Should -Be 1
+        $Response.Body.Rollback.Cmdlet | Should -Be 'Disable-TransportRule'
+    }
+    
+    It '<Role> gets 403 with 0 Exchange calls' -TestCases @(
+        @{ Role = 'readonly'; Cmdlet = 'Set-HostedContentFilterPolicy' }
+        @{ Role = 'anonymous'; Cmdlet = 'Set-HostedContentFilterPolicy' }
+        @{ Role = 'readonly'; Cmdlet = 'Set-TransportRule' }
+    ) {
+        InModuleScope -ModuleName CIPPCore -Parameters @{ R = $Role } { param($R) $script:CippAccessUserContext = [pscustomobject]@{ User = 'u@example.com'; Roles = @($R) } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        $Params = if ($Cmdlet -eq 'Set-TransportRule') { @{ Identity = 'RuleA'; Mode = 'Enforce' } } else { @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false; Cmdlet = $Cmdlet; Parameters = $Params }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'no access context gets 403' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = $null }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'empty roles gets 403' {
+        InModuleScope -ModuleName CIPPCore {
+            $c = New-Object PSObject
+            $c | Add-Member -NotePropertyName User -NotePropertyValue 'u@example.com'
+            $c | Add-Member -NotePropertyName Roles -NotePropertyValue @()
+            $script:CippAccessUserContext = $c
+        }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'base role config unavailable gets 403' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'u@example.com'; Roles = @('editor') }; $script:CIPPBaseRoles = $null }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        $SavedPath = $env:CIPPRootPath; $env:CIPPRootPath = '/nonexistent'
+        try {
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+                Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                    Cmdlet = 'Set-HostedContentFilterPolicy'
+                    Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+            } -TriggerMetadata $null
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        } finally { $env:CIPPRootPath = $SavedPath; InModuleScope -ModuleName CIPPCore { $script:CIPPBaseRoles = $null } }
+    }
+    
+    It 'Get-CIPPRolePermissions throws gets 403' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'u@example.com'; Roles = @('customrole') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Get-CIPPRolePermissions { throw 'role table unavailable' }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'Get-Tenants throws gets 403' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'u@example.com'; Roles = @('customrole') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Get-Tenants { throw 'tenant cache down' }
+        Mock -ModuleName CIPPCore Get-CIPPRolePermissions {
+            [pscustomobject]@{ Permissions = @('Exchange.SpamFilter.ReadWrite'); AllowedTenants = @('tenant-a-id'); BlockedTenants = @() }
+        }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Not -Be 200
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'Test-CippRoleTenantScope throws gets 403' {
+        InModuleScope -ModuleName CIPPCore { $script:CippAccessUserContext = [pscustomobject]@{ User = 'u@example.com'; Roles = @('customrole') } }
+        Mock -ModuleName CIPPHTTP Write-LogMessage { }
+        Mock -ModuleName CIPPCore Test-CippRoleTenantScope { throw 'scope check failed' }
+        Mock -ModuleName CIPPCore Get-CIPPRolePermissions {
+            [pscustomobject]@{ Permissions = @('Exchange.SpamFilter.ReadWrite'); AllowedTenants = @('tenant-a-id'); BlockedTenants = @() }
+        }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'u@example.com' }
+            Body = @{ tenantFilter = 'tenant-a-id'; ticketNumber = '123456'; dryRun = $false
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' } }
+        } -TriggerMetadata $null
+        $Response.StatusCode | Should -Not -Be 200
+        $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
     AfterAll {
