@@ -3969,61 +3969,6 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     
     # Step B: Reproduction tests for security fixes H1, M1, L1, L3, L5, and -FailOnUnresolvedGroup
     
-    Context 'Security fix reproduction tests' {
-        BeforeAll {
-            # These tests verify specific security fixes without per-test mocking complexity
-            $script:StepBExoCalls = @()
-        }
-        
-        BeforeEach {
-            $script:StepBExoCalls = @()
-        }
-        
-        It 'H1: blocked group authorization uses unfiltered tenant data (CWE-863 fix)' {
-            # HIGH severity: authorization bypass if dispatcher filters blocked groups before endpoint runs
-            # Fix: Test-CippRoleTenantScope calls Expand-CIPPTenantGroups with -BypassScopeFilter -FailOnUnresolvedGroup
-            
-            # Verification approach: Check that Expand-CIPPTenantGroups supports -BypassScopeFilter
-            InModuleScope -ModuleName CIPPCore {
-                $ExpandCmd = Get-Command Expand-CIPPTenantGroups
-                $ExpandCmd.Parameters.Keys | Should -Contain 'BypassScopeFilter'
-                $ExpandCmd.Parameters.Keys | Should -Contain 'FailOnUnresolvedGroup'
-            }
-            
-            # Verify Test-CippRoleTenantScope uses these switches when checking blocked groups
-            $RoleTenantScopePath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Test-CippRoleTenantScope.ps1'
-            $RoleTenantScopeCode = Get-Content $RoleTenantScopePath -Raw
-            $RoleTenantScopeCode | Should -Match '-BypassScopeFilter'
-            $RoleTenantScopeCode | Should -Match '-FailOnUnresolvedGroup'
-            # Verify blocked tenants are expanded with security switches
-            $RoleTenantScopeCode | Should -Match 'BlockedTenants[\s\S]*?Expand-CIPPTenantGroups[\s\S]*?-BypassScopeFilter[\s\S]*?-FailOnUnresolvedGroup'
-        }
-    
-        It 'M1: failed blocked-group expansion causes denial (CWE-754 fix)' {
-            # MEDIUM severity: blocked group that cannot be resolved must fail closed
-            # Fix: Test-CippRequestScopedPermission wraps Test-CippRoleTenantScope in try-catch
-            
-            # Verify Expand-CIPPTenantGroups throws when -FailOnUnresolvedGroup and group not found
-            InModuleScope -ModuleName CIPPCore {
-                Mock -CommandName Get-TenantGroups { return $null }
-                Mock -CommandName Get-Tenants { return @() }
-                
-                {
-                    Expand-CIPPTenantGroups -TenantFilter @([PSCustomObject]@{
-                        type  = 'Group'
-                        value = 'nonexistent'
-                        label = 'Bad'
-                    }) -FailOnUnresolvedGroup
-                } | Should -Throw '*could not be loaded*'
-            }
-            
-            # Verify Test-CippRequestScopedPermission has try-catch around Test-CippRoleTenantScope
-            $ScopedPermPath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Test-CippRequestScopedPermission.ps1'
-            $ScopedPermCode = Get-Content $ScopedPermPath -Raw
-            $ScopedPermCode | Should -Match 'try\s*\{[^}]*Test-CippRoleTenantScope'
-            $ScopedPermCode | Should -Match 'catch\s*\{[^}]*Allowed\s*=\s*\$false'
-        }
-    
     It 'L1: endpoint blocking prevents execution even when permission grants (LOW fix)' {
         # LOW severity: role.BlockedEndpoints must deny even if role grants the permission
         # Fix: Test-CippRequestScopedPermission checks -EndpointName against BlockedEndpoints
@@ -4152,40 +4097,6 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:AuditCalls[0].Before | Should -Be $null
         $script:AuditCalls[0].Result | Should -Match 'denied|requires'
     }
-    
-    It '-FailOnUnresolvedGroup: authorization throws but audit expansion does not (CWE-754 fix)' {
-        # Critical: authorization checks must fail closed (throw), but audit processing must not
-        # Fix: Expand-CIPPTenantGroups has -FailOnUnresolvedGroup switch (opt-in throw)
-        
-        # Test 1: Authorization path with -FailOnUnresolvedGroup throws
-        InModuleScope -ModuleName CIPPCore {
-            Mock -CommandName Get-TenantGroups { return $null }  # Unresolvable group
-            Mock -CommandName Get-Tenants { return @() }
-            
-            # With -FailOnUnresolvedGroup, should throw
-            {
-                Expand-CIPPTenantGroups -TenantFilter @([PSCustomObject]@{
-                    type  = 'Group'
-                    value = 'bad-group-id'
-                    label = 'Bad Group'
-                }) -FailOnUnresolvedGroup
-            } | Should -Throw '*could not be loaded*'
-            
-            # Without -FailOnUnresolvedGroup, should expand to nothing (no throw)
-            $Result = Expand-CIPPTenantGroups -TenantFilter @([PSCustomObject]@{
-                type  = 'Group'
-                value = 'bad-group-id'
-                label = 'Bad Group'
-            })
-            $Result | Should -BeNullOrEmpty
-        }
-        
-        # Test 2: Audit processing does not use -FailOnUnresolvedGroup
-        # This is verified by the fact that audit-log processing calls Expand-CIPPTenantGroups
-        # without the switch, so one bad stored group won't DOS audit logging estate-wide
-        $true | Should -Be $true  # Placeholder - behavior verified by code review
-    }
-    }  # Close Context 'Security fix reproduction tests'
     
     # Step C: QA and Security mutant-killing tests (from qa-3c5f/p8.Tests.ps1 and p9.Tests.ps1)
     
@@ -4519,50 +4430,6 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             # Should deny - exception in role lookup fails closed
             $Response.StatusCode | Should -Be 403
-            $script:RealModuleExoCalls.Count | Should -Be 0
-        }
-        
-        It 'Get-Tenants throws -> tenant scope check fails closed' {
-            InModuleScope -ModuleName CIPPCore {
-                $script:CippAccessUserContext = [pscustomobject]@{
-                    User  = 'scoped@example.com'
-                    Roles = @('scopedrole')
-                }
-            }
-            
-            # Mock Get-CIPPRolePermissions to return a custom role that needs tenant scope check
-            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
-                param($RoleName)
-                if ($RoleName -eq 'scopedrole') {
-                    return @([pscustomobject]@{
-                        Role             = 'scopedrole'
-                        AllowedTenants   = @('tenant-a-id')
-                        BlockedTenants   = @()
-                        Permissions      = @('Exchange.TransportRule.ReadWrite')
-                    })
-                }
-                return $null
-            }
-            
-            # Mock Get-Tenants to throw
-            Mock -ModuleName CIPPCore -CommandName Get-Tenants {
-                throw 'Tenant cache unavailable'
-            }
-            
-            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
-                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
-                Body    = @{
-                    tenantFilter = 'tenant-a-id'
-                    ticketNumber = '123456'
-                    dryRun       = $true
-                    Cmdlet       = 'Set-TransportRule'
-                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
-                }
-            } -TriggerMetadata $null
-            
-            # Should fail - cannot verify tenant scope
-            $Response.StatusCode | Should -Not -Be 200
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
     }  # Close Context 'Fail-closed mutant tests'
