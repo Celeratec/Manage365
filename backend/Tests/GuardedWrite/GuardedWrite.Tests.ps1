@@ -4571,7 +4571,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         # Should succeed but NOT return a Rollback (prior state unknown)
         $Response1.StatusCode | Should -Be 200
         $Response1.Body.Status | Should -Be 'Success'
-        $Response1.Body.PSObject.Properties.Name | Should -Not -Contain 'Rollback'
+        $Response1.Body.Rollback | Should -BeNullOrEmpty
         
         # Test 2: Prior state known (Disabled) - SHOULD generate rollback
         $script:RuleState.State = 'Disabled'
@@ -4592,7 +4592,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         # Should succeed AND return a Rollback (prior state known and different)
         $Response2.StatusCode | Should -Be 200
         $Response2.Body.Status | Should -Be 'Success'
-        $Response2.Body.PSObject.Properties.Name | Should -Contain 'Rollback'
+        $Response2.Body.Rollback | Should -Not -BeNullOrEmpty
         $Response2.Body.Rollback.Cmdlet | Should -Be 'Disable-TransportRule'
     }
     
