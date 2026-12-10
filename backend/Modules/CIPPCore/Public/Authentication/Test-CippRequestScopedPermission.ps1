@@ -12,6 +12,10 @@ function Test-CippRequestScopedPermission {
         - Allowed (bool): whether the permission is granted for the target tenant
         - Reason (string): explanation if denied, null if allowed
 
+        Note: The admin/superadmin exemption from custom role tenant scoping is based on the
+        user's base role. Users with an admin or superadmin base role can access any tenant,
+        even if their custom roles would block specific tenants
+
     .PARAMETER RequiredPermission
         The permission to check (e.g., 'Exchange.SpamFilter.ReadWrite')
 
@@ -227,30 +231,58 @@ function Test-CippRequestScopedPermission {
             $HasGroupInAllowedTenants = $false
             if ($Role.AllowedTenants -and $Role.AllowedTenants.Count -gt 0) {
                 foreach ($Item in $Role.AllowedTenants) {
-                    # PSCustomObject shape (case-insensitive, trim whitespace, fail closed on non-string)
+                    # PSCustomObject shape (case-insensitive, trim whitespace, fail closed on non-string/array)
                     if ($Item -is [PSCustomObject] -and $Item.type) {
-                        # Fail closed: non-string type is treated as restricted (security: reject malformed data)
-                        if ($Item.type -isnot [string]) {
+                        # Fail closed: array, non-string, or any element='Group' → restricted (B1: array cast joins with space)
+                        if ($Item.type -is [array]) {
+                            # Array type: check if any element -ieq 'Group' → deny
+                            foreach ($Element in $Item.type) {
+                                if ([string]$Element -ieq 'Group') {
+                                    $HasGroupInAllowedTenants = $true
+                                    break
+                                }
+                            }
+                            if ($HasGroupInAllowedTenants) { break }
+                        }
+                        elseif ($Item.type -isnot [string]) {
+                            # Non-string, non-array (e.g., $true, number) → deny
                             $HasGroupInAllowedTenants = $true
                             break
                         }
-                        $TypeValue = [string]$Item.type
-                        if ($TypeValue.Trim() -ieq 'Group') {
-                            $HasGroupInAllowedTenants = $true
-                            break
+                        else {
+                            # Single string: trim and check
+                            $TypeValue = [string]$Item.type
+                            if ($TypeValue.Trim() -ieq 'Group') {
+                                $HasGroupInAllowedTenants = $true
+                                break
+                            }
                         }
                     }
-                    # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace, fail closed on non-string)
+                    # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace, fail closed on non-string/array)
                     if ($Item -is [hashtable] -and $Item['type']) {
-                        # Fail closed: non-string type is treated as restricted
-                        if ($Item['type'] -isnot [string]) {
+                        # Fail closed: array, non-string, or any element='Group' → restricted (B1: array cast joins with space)
+                        if ($Item['type'] -is [array]) {
+                            # Array type: check if any element -ieq 'Group' → deny
+                            foreach ($Element in $Item['type']) {
+                                if ([string]$Element -ieq 'Group') {
+                                    $HasGroupInAllowedTenants = $true
+                                    break
+                                }
+                            }
+                            if ($HasGroupInAllowedTenants) { break }
+                        }
+                        elseif ($Item['type'] -isnot [string]) {
+                            # Non-string, non-array (e.g., $true, number) → deny
                             $HasGroupInAllowedTenants = $true
                             break
                         }
-                        $TypeValue = [string]$Item['type']
-                        if ($TypeValue.Trim() -ieq 'Group') {
-                            $HasGroupInAllowedTenants = $true
-                            break
+                        else {
+                            # Single string: trim and check
+                            $TypeValue = [string]$Item['type']
+                            if ($TypeValue.Trim() -ieq 'Group') {
+                                $HasGroupInAllowedTenants = $true
+                                break
+                            }
                         }
                     }
                 }
