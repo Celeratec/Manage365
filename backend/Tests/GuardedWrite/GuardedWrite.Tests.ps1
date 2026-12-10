@@ -3733,7 +3733,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
                 User  = 'user@example.com'
-                Roles = @('customrole-spamfilter')  # ONLY custom role, no editor base role
+                Roles = @('readonly', 'customrole-spamfilter')  # readonly base + custom with SpamFilter (readonly lacks Security)
             }
         }
         
@@ -3773,7 +3773,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
                 User  = 'user@example.com'
-                Roles = @('customrole-transportrule')  # ONLY custom role, no editor base role
+                Roles = @('readonly', 'customrole-transportrule')  # readonly base + custom with TransportRule (readonly lacks Security)
             }
         }
         
@@ -3814,16 +3814,16 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = [pscustomobject]@{
                 User  = 'user@example.com'
-                Roles = @('customrole-both')  # ONLY custom role with both permissions
+                Roles = @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
             }
         }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
             param($RoleName)
-            if ($RoleName -eq 'customrole-both') {
+            if ($RoleName -eq 'customrole-spamfilter') {
                 return [pscustomobject]@{
-                    Role             = 'customrole-both'
-                    Permissions      = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite')
+                    Role             = 'customrole-spamfilter'
+                    Permissions      = @('Exchange.SpamFilter.ReadWrite')
                     AllowedTenants   = @('AllTenants')
                     BlockedTenants   = @()
                     BlockedEndpoints = @()
