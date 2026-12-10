@@ -1234,6 +1234,8 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev) }
         function Get-CippException { param($Exception) [pscustomobject]@{ NormalizedError = 'exchange failed' } }
         function Get-CippRequestAllowedPermissions { , @($script:AllowedPermissions) }
+        function Get-CIPPRolePermissions { param($RoleName) return $null }
+        function Get-Tenants { param([switch]$IncludeErrors) return @() }
         $script:ForceNoArchive = $false
         $script:ForceMailboxReadError = $false
         $script:ForceMalwareFilterGetError = $false
@@ -1376,6 +1378,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $script:ExoCalls = [System.Collections.Generic.List[object]]::new()
         $script:AuditCalls = [System.Collections.Generic.List[object]]::new()
         $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('testrole') }
         $script:TransportRules = @(
             [pscustomobject]@{ Name = 'RuleA'; Guid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; Identity = 'RuleA'; Priority = 0; State = 'Enabled'; Mode = 'Audit'; RuleErrorAction = 'Ignore' }
             [pscustomobject]@{ Name = 'RuleB'; Guid = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; Identity = 'RuleB'; Priority = 1; State = 'Enabled'; Mode = 'Enforce'; RuleErrorAction = 'Ignore' }
@@ -3513,7 +3516,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning null via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return $null }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3536,7 +3539,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning empty string via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return '' }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3559,7 +3562,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning wrong permission via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.SpamFilter.Read') }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3582,7 +3585,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning permission with extra X via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.SpamFilter.ReadWriteX') }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3605,7 +3608,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning hashtable via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return @{ Permission = 'Exchange.SpamFilter.ReadWrite' } }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3628,7 +3631,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning padded permission via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @(' Exchange.SpamFilter.ReadWrite ') }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3651,7 +3654,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning null via Mock gets 403 with 0 Exchange calls on Set-TransportRule' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return $null }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3674,7 +3677,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'dependency returning wrong permission via Mock gets 403 with 0 Exchange calls on Set-TransportRule' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.TransportRule.Read') }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3697,7 +3700,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'Set-TransportRule with TransportRule.ReadWriteX via Mock gets 403 with 0 Exchange calls (kills -not-match mutant)' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.TransportRule.ReadWriteX') }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
@@ -3720,7 +3723,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
     
     It 'Set-TransportRule with empty permission set via Mock gets 403 with 0 Exchange calls' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @() }
-        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }

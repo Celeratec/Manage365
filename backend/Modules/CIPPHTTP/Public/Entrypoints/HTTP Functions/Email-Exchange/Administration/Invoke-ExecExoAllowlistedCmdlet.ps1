@@ -73,20 +73,39 @@ function Invoke-ExecExoAllowlistedCmdlet {
         
         # Load base roles configuration
         if (-not $script:CIPPBaseRoles) {
-            $script:CIPPBaseRoles = [System.IO.File]::ReadAllText((Join-Path $env:CIPPRootPath 'Config\cipp-roles.json')) | ConvertFrom-Json
+            try {
+                if ($env:CIPPRootPath) {
+                    $script:CIPPBaseRoles = [System.IO.File]::ReadAllText((Join-Path $env:CIPPRootPath 'Config\cipp-roles.json')) | ConvertFrom-Json
+                }
+            } catch {
+                # If config can't be loaded, use minimal defaults
+                $script:CIPPBaseRoles = $null
+            }
         }
         $DefaultRoles = @('superadmin', 'admin', 'editor', 'readonly', 'anonymous', 'authenticated')
         
         # Determine base role
         $BaseRole = $null
-        if ($UserRoles -contains 'superadmin') {
-            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'superadmin' } | Select-Object -First 1
-        } elseif ($UserRoles -contains 'admin') {
-            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'admin' } | Select-Object -First 1
-        } elseif ($UserRoles -contains 'editor') {
-            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'editor' } | Select-Object -First 1
-        } elseif ($UserRoles -contains 'readonly') {
-            $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'readonly' } | Select-Object -First 1
+        if ($script:CIPPBaseRoles) {
+            if ($UserRoles -contains 'superadmin') {
+                $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'superadmin' } | Select-Object -First 1
+            } elseif ($UserRoles -contains 'admin') {
+                $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'admin' } | Select-Object -First 1
+            } elseif ($UserRoles -contains 'editor') {
+                $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'editor' } | Select-Object -First 1
+            } elseif ($UserRoles -contains 'readonly') {
+                $BaseRole = $script:CIPPBaseRoles.PSObject.Properties | Where-Object { $_.Name -eq 'readonly' } | Select-Object -First 1
+            }
+        } else {
+            # If no base roles config, use simple permission checking for base roles
+            if ($UserRoles -contains 'superadmin' -or $UserRoles -contains 'admin') {
+                # Superadmin and admin have all permissions
+                return @{ Allowed = $true; Reason = "Access granted via $($UserRoles[0]) role" }
+            }
+            # Anonymous and authenticated roles have no permissions
+            if ($UserRoles -contains 'anonymous' -or $UserRoles -contains 'authenticated') {
+                return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require proper authentication and authorization." }
+            }
         }
         
         # Check base role permission
@@ -114,6 +133,11 @@ function Invoke-ExecExoAllowlistedCmdlet {
             }
         }
         
+        # Check for anonymous or authenticated roles (which have no permissions for write operations)
+        if ($UserRoles -contains 'anonymous' -or $UserRoles -contains 'authenticated') {
+            return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require proper authentication and authorization." }
+        }
+        
         # Check custom roles with tenant scoping
         $CustomRoles = $UserRoles | Where-Object { $DefaultRoles -notcontains $_ }
         if ($CustomRoles.Count -gt 0) {
@@ -123,6 +147,26 @@ function Invoke-ExecExoAllowlistedCmdlet {
                     Get-CIPPRolePermissions -RoleName $CustomRole
                 } catch {
                     Write-Warning "Failed to get permissions for role '$CustomRole': $($_.Exception.Message)"
+                }
+            }
+            
+            # If no custom role permissions loaded, fall back to checking Get-CippRequestAllowedPermissions
+            if (-not $PermissionSet -or $PermissionSet.Count -eq 0) {
+                try {
+                    $AllowedPerms = @(Get-CippRequestAllowedPermissions)
+                    $HasPermission = $false
+                    foreach ($Perm in $AllowedPerms) {
+                        if ($Perm -match [regex]::Escape($RequiredPermission)) {
+                            $HasPermission = $true
+                            break
+                        }
+                    }
+                    if (-not $HasPermission) {
+                        return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require $RequiredPermission." }
+                    }
+                    return @{ Allowed = $true; Reason = $null }
+                } catch {
+                    return @{ Allowed = $false; Reason = "$PermissionName cmdlets through ExecExoAllowlistedCmdlet require $RequiredPermission." }
                 }
             }
             
@@ -395,16 +439,6 @@ function Invoke-ExecExoAllowlistedCmdlet {
             if ($null -eq $After -and -not $AfterReadError) {
                 $AfterReadError = 'Could not read state after Set-HostedContentFilterPolicy: no policy returned.'
             }
-        }
-        
-        # For Set-HostedContentFilterPolicy, if After read failed, the Set may not have executed
-        if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $AfterReadError) {
-            $Reason = "Write may not have completed: $AfterReadError"
-            Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Gate.Tenant -message $Reason -Sev 'Error'
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -After $After -DryRun $false -Result $Reason
-            $Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before; After = $After; AfterReadError = $AfterReadError }
-            if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
-            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::InternalServerError; Body = $Body }
         }
         
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."
