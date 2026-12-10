@@ -3728,13 +3728,10 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
-    # M10: Endpoint .ROLE guard tests - use REAL Test-CIPPAccess against real .ROLE metadata
+    # M10: Endpoint .ROLE guard tests - use REAL Test-CIPPAccess via New-CippCoreRequest
     It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
         InModuleScope -ModuleName CIPPCore {
-            $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'user@example.com'
-                Roles = @('readonly', 'customrole-spamfilter')  # readonly base + custom with SpamFilter (readonly lacks Security)
-            }
+            $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
@@ -3751,8 +3748,13 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
+            param($Principal)
+            return @('readonly', 'customrole-spamfilter')  # readonly base + custom with SpamFilter (readonly lacks Security)
+        }
+        
         $script:RealModuleExoCalls = @()
-        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+        $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
@@ -3771,10 +3773,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     
     It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT endpoint .ROLE (Exchange.Security.ReadWrite)' {
         InModuleScope -ModuleName CIPPCore {
-            $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'user@example.com'
-                Roles = @('readonly', 'customrole-transportrule')  # readonly base + custom with TransportRule (readonly lacks Security)
-            }
+            $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
@@ -3791,8 +3790,13 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
+            param($Principal)
+            return @('readonly', 'customrole-transportrule')  # readonly base + custom with TransportRule (readonly lacks Security)
+        }
+        
         $script:RealModuleExoCalls = @()
-        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+        $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
@@ -3812,10 +3816,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     # M10 Positive control: WITH Exchange.Security.ReadWrite is allowed
     It 'M10c: allows Set-HostedContentFilterPolicy when caller has BOTH Exchange.Security.ReadWrite (endpoint .ROLE) AND Exchange.SpamFilter.ReadWrite' {
         InModuleScope -ModuleName CIPPCore {
-            $script:CippAccessUserContext = [pscustomobject]@{
-                User  = 'user@example.com'
-                Roles = @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
-            }
+            $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
@@ -3832,8 +3833,13 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
+            param($Principal)
+            return @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
+        }
+        
         $script:RealModuleExoCalls = @()
-        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+        $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
             Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
             Body    = @{
