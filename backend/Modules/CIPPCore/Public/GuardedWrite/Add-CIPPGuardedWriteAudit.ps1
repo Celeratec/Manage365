@@ -24,6 +24,7 @@ function Add-CIPPGuardedWriteAudit {
     $RedactedRequest = ConvertTo-CIPPGuardedWriteRedacted -Value $Request -SecretValues $SecretValues
     $RedactedBefore = ConvertTo-CIPPGuardedWriteRedacted -Value $Before -SecretValues $SecretValues
     $RedactedAfter = ConvertTo-CIPPGuardedWriteRedacted -Value $After -SecretValues $SecretValues
+    $RedactedResult = ConvertTo-CIPPGuardedWriteRedacted -Value $Result -SecretValues $SecretValues
     try {
         $Table = Get-CippTable -TableName 'GuardedWriteAudit'
         $Entity = @{
@@ -36,7 +37,7 @@ function Add-CIPPGuardedWriteAudit {
             Before       = ($RedactedBefore | ConvertTo-Json -Depth 8 -Compress)
             After        = ($RedactedAfter | ConvertTo-Json -Depth 8 -Compress)
             WhatIf       = $DryRun
-            Result       = $Result
+            Result       = $RedactedResult
             TimestampUtc = [datetime]::UtcNow.ToString('o')
         }
         foreach ($Key in @('Request', 'Before', 'After', 'Result')) {

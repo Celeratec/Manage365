@@ -463,6 +463,78 @@ function Get-CIPPExoAllowlistedCmdletPlan {
             $Incoming.ExternalSenderAdminAddress = $AddrStr
         }
     }
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
+        if (-not $Incoming.ContainsKey('Identity')) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Set-HostedContentFilterPolicy requires Identity.' }
+        }
+        $NonIdentityKeys = @($Incoming.Keys) | Where-Object { $_ -ne 'Identity' }
+        if ($NonIdentityKeys.Count -eq 0) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Set-HostedContentFilterPolicy requires at least one parameter besides Identity.' }
+        }
+        $Id = $Incoming.Identity
+        if ($Id -is [array] -or $Id -is [hashtable] -or $null -eq $Id -or ($Id -is [PSCustomObject])) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a scalar string.' }
+        }
+        if ($Id -isnot [string]) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be a string value.' }
+        }
+        $IdRaw = [string]$Id
+        $IdStr = $IdRaw.Trim()
+        if ($IdRaw -ne $IdStr) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must not have leading or trailing whitespace.' }
+        }
+        if ($IdStr.Length -eq 0 -or $IdStr.Length -gt 256) {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must be 1 to 256 characters.' }
+        }
+        if ($IdStr -cnotmatch '\A[A-Za-z0-9 ._()-]{1,256}\z') {
+            return [pscustomobject]@{ Allowed = $false; Reason = 'Identity must contain only ASCII letters, digits, space, dot, underscore, parentheses, and hyphen.' }
+        }
+        $Incoming.Identity = $IdStr
+        $ASFParams = @(
+            'MarkAsSpamEmbedTagsInHtml',
+            'MarkAsSpamEmptyMessages',
+            'MarkAsSpamFormTagsInHtml',
+            'MarkAsSpamFramesInHtml',
+            'MarkAsSpamFromAddressAuthFail',
+            'MarkAsSpamJavaScriptInHtml',
+            'MarkAsSpamNdrBackscatter',
+            'MarkAsSpamObjectTagsInHtml',
+            'MarkAsSpamSensitiveWordList',
+            'MarkAsSpamSpfRecordHardFail',
+            'MarkAsSpamWebBugsInHtml',
+            'IncreaseScoreWithBizOrInfoUrls',
+            'IncreaseScoreWithImageLinks',
+            'IncreaseScoreWithNumericIps',
+            'IncreaseScoreWithRedirectToOtherPort'
+        )
+        foreach ($Key in $NonIdentityKeys) {
+            if ($Key -notin $ASFParams) {
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key is not allowed on Set-HostedContentFilterPolicy." }
+            }
+            $Val = $Incoming[$Key]
+            if ($Val -isnot [string]) {
+                if ($Val -is [array] -or $Val -is [hashtable] -or ($Val -is [PSCustomObject])) {
+                    return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a scalar string." }
+                }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be a string value." }
+            }
+            $ValStr = [string]$Val
+            if ($ValStr -ne $ValStr.Trim()) {
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key value must not have leading or trailing whitespace." }
+            }
+            # Three ASF parameters do not support Test mode per Microsoft documentation
+            $TestUnsupported = @('MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail')
+            $AllowedValues = if ($Key -in $TestUnsupported) { @('On', 'Off') } else { @('On', 'Off', 'Test') }
+            $Comparer = [StringComparer]::OrdinalIgnoreCase
+            $MatchedValue = $AllowedValues | Where-Object { $Comparer.Equals($_, $ValStr) } | Select-Object -First 1
+            if ($MatchedValue) {
+                $Incoming[$Key] = $MatchedValue
+            } else {
+                $AllowedStr = if ($Key -in $TestUnsupported) { 'On or Off' } else { 'On, Off, or Test' }
+                return [pscustomobject]@{ Allowed = $false; Reason = "$Key must be exactly $AllowedStr (case-insensitive, no surrounding whitespace)." }
+            }
+        }
+    }
 
     return [pscustomobject]@{
         Allowed    = $true

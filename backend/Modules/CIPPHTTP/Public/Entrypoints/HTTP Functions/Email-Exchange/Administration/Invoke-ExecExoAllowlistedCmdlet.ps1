@@ -6,6 +6,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Exchange.Security.ReadWrite
     .DESCRIPTION
         Runs one allowlisted Exchange cmdlet. Any other cmdlet or parameter returns 403 and is audited. Requires tenantFilter, ticketNumber (6 to 8 digits), and dryRun.
+        Set-HostedContentFilterPolicy also requires Exchange.SpamFilter.ReadWrite.
         Set-Mailbox: Identity and CustomAttribute1 through CustomAttribute15.
         New-ServicePrincipal: AppId, ObjectId, ServiceId, DisplayName.
         New-ManagementScope: Name and RecipientRestrictionFilter (1024 characters max).
@@ -20,6 +21,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Set-TransportRule: Identity plus Mode (Audit|AuditAndNotify|Enforce) and/or Priority (integer >= 0). Also requires Exchange.TransportRule.ReadWrite; dryRun defaults to true for transport-rule cmdlets.
         Enable-TransportRule / Disable-TransportRule: Identity only; same TransportRule role and dryRun default.
         Set-MalwareFilterPolicy: Identity (1-256 characters, ASCII letters/digits/space/dot/underscore/parentheses/hyphen [A-Za-z0-9 ._()-] only; accepts policy GUID without braces; rejects names with apostrophes, ampersands, commas, plus signs, non-English letters), EnableInternalSenderAdminNotifications (boolean), InternalSenderAdminAddress (SMTP address), EnableExternalSenderAdminNotifications (boolean), ExternalSenderAdminAddress (SMTP address). Requires at least one parameter besides Identity. If an Enable*Notifications is true, the matching *AdminAddress is required. Rejects all other parameters (FileTypes, EnableFileFilter, FileTypeAction, QuarantineTag, ZapEnabled, etc.).
+        Set-HostedContentFilterPolicy: Identity (same constraints as Set-MalwareFilterPolicy) plus only the 15 Advanced Spam Filter (ASF) parameters: MarkAsSpamEmbedTagsInHtml, MarkAsSpamEmptyMessages, MarkAsSpamFormTagsInHtml, MarkAsSpamFramesInHtml, MarkAsSpamFromAddressAuthFail, MarkAsSpamJavaScriptInHtml, MarkAsSpamNdrBackscatter, MarkAsSpamObjectTagsInHtml, MarkAsSpamSensitiveWordList, MarkAsSpamSpfRecordHardFail, MarkAsSpamWebBugsInHtml, IncreaseScoreWithBizOrInfoUrls, IncreaseScoreWithImageLinks, IncreaseScoreWithNumericIps, IncreaseScoreWithRedirectToOtherPort. Values must be exactly On, Off, or Test (case-insensitive, no surrounding whitespace). Three parameters (MarkAsSpamFromAddressAuthFail, MarkAsSpamNdrBackscatter, MarkAsSpamSpfRecordHardFail) accept only On or Off. Requires at least one ASF parameter besides Identity. Rejects all other parameters (SpamAction, BulkThreshold, QuarantineTag, MarkAsSpamBulkMail, etc.).
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
@@ -27,8 +29,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $APIName = $Request.Params.CIPPEndpoint
     $CmdletPeek = [string]$Request.Body.Cmdlet
     $TransportCmdlets = @('Set-TransportRule', 'Enable-TransportRule', 'Disable-TransportRule')
-    $IsTransport = $CmdletPeek -in $TransportCmdlets
-    if ($IsTransport) {
+    $DefaultDryRunCmdlets = $TransportCmdlets + @('Set-HostedContentFilterPolicy')
+    if ($CmdletPeek -in $DefaultDryRunCmdlets) {
         $Gate = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
     } else {
         $Gate = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
@@ -43,16 +45,28 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $Plan = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet $Cmdlet -Parameters $Request.Body.Parameters
     if (-not $Plan.Allowed) {
         $Code = if ($Plan.Reason -match 'not on the allowlist|not allowed on') { [HttpStatusCode]::Forbidden } else { [HttpStatusCode]::BadRequest }
-        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Plan.Reason
+        # L5: failure audit carries Before (null at this stage)
+        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $Plan.Reason
         return [HttpResponseContext]@{ StatusCode = $Code; Body = @{ Results = $Plan.Reason; Status = 'Failed'; AuditId = $AuditId } }
     }
 
+    # Check Exchange.TransportRule.ReadWrite permission with tenant scope
     if ($Cmdlet -in $TransportCmdlets) {
-        $Permissions = @(Get-CippRequestAllowedPermissions)
-        if ($Permissions -notcontains 'Exchange.TransportRule.ReadWrite') {
-            $Reason = 'Transport-rule cmdlets through ExecExoAllowlistedCmdlet require Exchange.TransportRule.ReadWrite.'
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
-            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
+        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Transport-rule' -EndpointName $APIName
+        if (-not $PermCheck.Allowed) {
+            # L5: failure audit carries Before (null at this stage)
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
+        }
+    }
+
+    # Check Exchange.SpamFilter.ReadWrite permission with tenant scope
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
+        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.SpamFilter.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Set-HostedContentFilterPolicy' -EndpointName $APIName
+        if (-not $PermCheck.Allowed) {
+            # L5: failure audit carries Before (null at this stage)
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
     }
 
@@ -71,6 +85,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $Before = $null
     $BeforeList = $null
     $Rollback = $null
+    $BeforeReadException = $false
+    $BeforeReadError = $null
     if ($Cmdlet -eq 'Set-TransportRule') {
         try {
             $AllRules = @(New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-TransportRule' -cmdParams @{} -useSystemMailbox $true)
@@ -117,6 +133,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
             $Before = New-ExoRequest -tenantid $Gate.Tenant -cmdlet $GetCmdlet -cmdParams $GetParams -useSystemMailbox $true
         } catch {
             $Before = $null
+            $BeforeReadException = $true
+            $BeforeReadError = "Could not read state: $($_.Exception.Message -replace '[\r\n]+', ' ')"
         }
         if ($Cmdlet -in @('Enable-TransportRule', 'Disable-TransportRule') -and $null -eq $Before) {
             $Reason = 'Transport rule not found.'
@@ -124,9 +142,16 @@ function Invoke-ExecExoAllowlistedCmdlet {
             return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
         if ($Cmdlet -in @('Enable-TransportRule', 'Disable-TransportRule')) {
-            $Rollback = @{
-                Cmdlet     = $(if ($Cmdlet -eq 'Enable-TransportRule') { 'Disable-TransportRule' } else { 'Enable-TransportRule' })
-                Parameters = @{ Identity = $Plan.Parameters.Identity }
+            # Derive rollback from actual Before state, not from requested action
+            # If rule is already in requested state, there's no state change to roll back
+            $BeforeState = [string]$Before.State
+            $RequestedAction = if ($Cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
+            # L3 security fix: Don't generate rollback if prior state is unknown/empty
+            if ($BeforeState -and $BeforeState -ne $RequestedAction) {
+                $Rollback = @{
+                    Cmdlet     = $(if ($BeforeState -eq 'Enabled') { 'Enable-TransportRule' } else { 'Disable-TransportRule' })
+                    Parameters = @{ Identity = $Plan.Parameters.Identity }
+                }
             }
         }
     }
@@ -152,6 +177,46 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     $WhatIfPlan = @([pscustomobject]@{ Cmdlet = $Plan.Cmdlet; Parameters = $Plan.Parameters })
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -eq $Before) {
+        $Reason = if ($BeforeReadError) { $BeforeReadError } else { 'Failed to read policy state. Verify the Identity and tenant permissions.' }
+        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $Gate.WhatIf -Result $Reason
+        $Body = @{ Results = $Reason; Status = 'Failed'; AuditId = $AuditId; Before = $Before }
+        if ($BeforeReadError) { $Body.BeforeReadError = $BeforeReadError }
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = $Body }
+    }
+    # Build rollback payload from Before values for changed parameters
+    if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $null -ne $Before) {
+        $RollbackParams = @{ Identity = $Plan.Parameters.Identity }
+        $MissingKeys = @()
+        foreach ($Key in $Plan.Parameters.Keys) {
+            if ($Key -ne 'Identity') {
+                if ($null -ne $Before.$Key) {
+                    $RollbackParams[$Key] = [string]$Before.$Key
+                } else {
+                    $MissingKeys += $Key
+                }
+            }
+        }
+        if ($RollbackParams.Count -gt 1) {
+            $Rollback = @{ Cmdlet = 'Set-HostedContentFilterPolicy'; Parameters = $RollbackParams }
+            if ($MissingKeys.Count -gt 0) {
+                $Rollback.RollbackIncomplete = $true
+                $Rollback.MissingKeys = $MissingKeys
+            }
+        } elseif ($MissingKeys.Count -gt 0) {
+            $Rollback = @{
+                Cmdlet = 'Set-HostedContentFilterPolicy'
+                Parameters = @{ Identity = $Plan.Parameters.Identity }
+                RollbackIncomplete = $true
+                MissingKeys = $MissingKeys
+            }
+        }
+    }
+    # Note: Set-HostedContentFilterPolicy has no weaker-protection guard (unlike ExecCustomMailFilterPolicy).
+    # Turning ASF settings Off (e.g. MarkAsSpamSpfRecordHardFail=Off) on 'Default' or 'CIPP Default Spam Filter Policy'
+    # is explicitly allowed under a ticket (ticket #3284453 use case). The ticket requirement and audit trail provide
+    # accountability. A guard may be added in a future follow-up if the product team requires it.
+
     if ($Gate.WhatIf) {
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $true -Result 'DryRun'
         $Body = @{ Results = "Would run $Cmdlet"; Status = 'DryRun'; AuditId = $AuditId; Before = $Before; After = $null; WhatIfPlan = $WhatIfPlan }
@@ -160,7 +225,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     try {
-        $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet $Plan.Cmdlet -cmdParams $Plan.Parameters -useSystemMailbox $true
+        $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet $Plan.Cmdlet -cmdParams $Plan.Parameters -useSystemMailbox $true -ErrorAction Stop
+        
         if ($Cmdlet -eq 'Set-TransportRule') {
             $AllAfter = @(New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-TransportRule' -cmdParams @{} -useSystemMailbox $true)
             $AfterList = @($AllAfter | ForEach-Object { Get-CIPPTransportRuleProjection $_ } | Sort-Object Priority, Name)
@@ -211,7 +277,18 @@ function Invoke-ExecExoAllowlistedCmdlet {
                 $After = $null
                 $AfterReadError = "Could not read state after Set-MalwareFilterPolicy: $($_.Exception.Message -replace '[\r\n]+', ' ')"
             }
+        } elseif ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -and $Plan.Parameters.ContainsKey('Identity')) {
+            try {
+                $After = New-ExoRequest -tenantid $Gate.Tenant -cmdlet 'Get-HostedContentFilterPolicy' -cmdParams @{ Identity = $Plan.Parameters.Identity } -useSystemMailbox $true
+            } catch {
+                $After = $null
+                $AfterReadError = "Could not read state after Set-HostedContentFilterPolicy: $($_.Exception.Message -replace '[\r\n]+', ' ')"
+            }
+            if ($null -eq $After -and -not $AfterReadError) {
+                $AfterReadError = 'Could not read state after Set-HostedContentFilterPolicy: no policy returned.'
+            }
         }
+        
         $Summary = "$Cmdlet completed for $($Gate.Tenant)."
         Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Gate.Tenant -message $Summary -Sev 'Info'
         $AuditResult = if ($AfterReadError) { "Success (After read failed: $AfterReadError)" } else { 'Success' }
@@ -222,9 +299,23 @@ function Invoke-ExecExoAllowlistedCmdlet {
         return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::OK; Body = $Body }
     } catch {
         $Message = $_.Exception.Message
+        
+        # Try to extract real status code from exception
+        $StatusCode = [HttpStatusCode]::InternalServerError
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+            $StatusCode = $_.Exception.Response.StatusCode
+        } elseif ($Message -match 'not found|Not Found') {
+            $StatusCode = [HttpStatusCode]::NotFound
+        } elseif ($Message -match 'not allowed|Not allowed|Forbidden|forbidden') {
+            $StatusCode = [HttpStatusCode]::Forbidden
+        } elseif ($Message -match 'bad request|invalid|Invalid') {
+            $StatusCode = [HttpStatusCode]::BadRequest
+        }
+        
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $false -Result $Message
-        $Body = @{ Results = $Message; Status = 'Failed'; AuditId = $AuditId; Before = $Before }
+        # L2: Distinguish Exchange refusal from CIPP permission denial
+        $Body = @{ Results = $Message; Status = 'Failed'; AuditId = $AuditId; Before = $Before; ErrorSource = 'Exchange' }
         if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
-        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::InternalServerError; Body = $Body }
+        return [HttpResponseContext]@{ StatusCode = $StatusCode; Body = $Body }
     }
 }

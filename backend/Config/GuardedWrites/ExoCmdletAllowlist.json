@@ -17,5 +17,6 @@
   "Set-TransportRule": ["Identity", "Mode", "Priority"],
   "Enable-TransportRule": ["Identity"],
   "Disable-TransportRule": ["Identity"],
-  "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"]
+  "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"],
+  "Set-HostedContentFilterPolicy": ["Identity", "MarkAsSpamEmbedTagsInHtml", "MarkAsSpamEmptyMessages", "MarkAsSpamFormTagsInHtml", "MarkAsSpamFramesInHtml", "MarkAsSpamFromAddressAuthFail", "MarkAsSpamJavaScriptInHtml", "MarkAsSpamNdrBackscatter", "MarkAsSpamObjectTagsInHtml", "MarkAsSpamSensitiveWordList", "MarkAsSpamSpfRecordHardFail", "MarkAsSpamWebBugsInHtml", "IncreaseScoreWithBizOrInfoUrls", "IncreaseScoreWithImageLinks", "IncreaseScoreWithNumericIps", "IncreaseScoreWithRedirectToOtherPort"]
 }
