@@ -4184,6 +4184,386 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $true | Should -Be $true  # Placeholder - behavior verified by code review
     }
     }  # Close Context 'Security fix reproduction tests'
+    
+    # Step C: QA and Security mutant-killing tests (from qa-3c5f/p8.Tests.ps1 and p9.Tests.ps1)
+    
+    Context 'Permission check with real cipp-roles.json' {
+        BeforeAll {
+            # Ensure CIPPRootPath is set for cipp-roles.json loading
+            $env:CIPPRootPath = $RepoRoot
+            InModuleScope -ModuleName CIPPCore {
+                $script:CIPPBaseRoles = $null  # Force fresh load
+            }
+        }
+        
+        BeforeEach {
+            # Reset calls
+            $script:RealModuleExoCalls = @()
+        }
+        
+        It 'superadmin with real cipp-roles.json grants Exchange.TransportRule.ReadWrite' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'superadmin@example.com'
+                    Roles = @('superadmin')
+                }
+                $script:CIPPBaseRoles = $null  # Force reload
+            }
+            
+            $Result = InModuleScope -ModuleName CIPPCore {
+                Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+            }
+            
+            $Result.Allowed | Should -Be $true
+        }
+        
+        It 'admin with real cipp-roles.json grants Exchange.TransportRule.ReadWrite' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            $Result = InModuleScope -ModuleName CIPPCore {
+                Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+            }
+            
+            $Result.Allowed | Should -Be $true
+        }
+        
+        It 'editor with real cipp-roles.json grants *.ReadWrite permissions' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'editor@example.com'
+                    Roles = @('editor')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            $Result = InModuleScope -ModuleName CIPPCore {
+                Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+            }
+            
+            $Result.Allowed | Should -Be $true
+        }
+        
+        It 'readonly with real cipp-roles.json DENIES Exchange.TransportRule.ReadWrite' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'readonly@example.com'
+                    Roles = @('readonly')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            $Result = InModuleScope -ModuleName CIPPCore {
+                Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+            }
+            
+            $Result.Allowed | Should -Be $false
+            $Result.Reason | Should -Match 'requires|denied'
+        }
+        
+        It 'readonly DENIES write through endpoint (end-to-end mutant killer)' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'readonly@example.com'
+                    Roles = @('readonly')
+                }
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'readonly@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -like 'Set-*' }).Count | Should -Be 0
+        }
+    }
+    
+    Context 'Fail-closed mutant tests (exceptions and edge cases)' {
+        BeforeAll {
+            $env:CIPPRootPath = $RepoRoot
+        }
+        
+        BeforeEach {
+            $script:RealModuleExoCalls = @()
+            # Reset state in CIPPCore
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+        }
+        
+        It 'no access context (null) denies write' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'unknown@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'empty roles array denies write' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'noroles@example.com'
+                    Roles = @()
+                }
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'noroles@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'anonymous role denies write' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'anon@example.com'
+                    Roles = @('anonymous')
+                }
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'anon@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'cipp-api role denies write (reserved internal role)' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'api@example.com'
+                    Roles = @('cipp-api')
+                }
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'api@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'unknown custom role denies write' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'unknown@example.com'
+                    Roles = @('nosuchrole')
+                }
+            }
+            
+            # Mock Get-CIPPRolePermissions to return null for unknown role
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'unknown@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'config load failure (missing CIPPRootPath) denies superadmin' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'superadmin@example.com'
+                    Roles = @('superadmin')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            $OldPath = $env:CIPPRootPath
+            $env:CIPPRootPath = '/nonexistent/path'
+            
+            try {
+                $Result = InModuleScope -ModuleName CIPPCore {
+                    Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+                }
+                
+                $Result.Allowed | Should -Be $false
+                $Result.Reason | Should -Match 'config|unavailable|base roles'
+            } finally {
+                $env:CIPPRootPath = $OldPath
+                InModuleScope -ModuleName CIPPCore {
+                    $script:CIPPBaseRoles = $null
+                }
+            }
+        }
+        
+        It 'config parse failure (invalid JSON) denies superadmin' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'superadmin@example.com'
+                    Roles = @('superadmin')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            # Create temp directory with invalid JSON
+            $TempPath = Join-Path ([IO.Path]::GetTempPath()) ('test-config-' + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path (Join-Path $TempPath 'Config') | Out-Null
+            Set-Content -Path (Join-Path $TempPath 'Config/cipp-roles.json') -Value '{ not valid json'
+            
+            $OldPath = $env:CIPPRootPath
+            $env:CIPPRootPath = $TempPath
+            
+            try {
+                $Result = InModuleScope -ModuleName CIPPCore {
+                    Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter 'tenant-a-id' -PermissionName 'test'
+                }
+                
+                $Result.Allowed | Should -Be $false
+                $Result.Reason | Should -Match 'config|unavailable|parse|base roles'
+            } finally {
+                $env:CIPPRootPath = $OldPath
+                InModuleScope -ModuleName CIPPCore {
+                    $script:CIPPBaseRoles = $null
+                }
+                Remove-Item -Recurse -Force $TempPath -ErrorAction SilentlyContinue
+            }
+        }
+        
+        It 'Get-CIPPRolePermissions throws -> custom role denied' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('customrole')
+                }
+            }
+            
+            # Mock Get-CIPPRolePermissions to throw
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                throw 'Role table unavailable'
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should deny - exception in role lookup fails closed
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+        
+        It 'Get-Tenants throws -> tenant scope check fails closed' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'scoped@example.com'
+                    Roles = @('scopedrole')
+                }
+            }
+            
+            # Mock Get-CIPPRolePermissions to return a custom role that needs tenant scope check
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'scopedrole') {
+                    return @([pscustomobject]@{
+                        Role             = 'scopedrole'
+                        AllowedTenants   = @('tenant-a-id')
+                        BlockedTenants   = @()
+                        Permissions      = @('Exchange.TransportRule.ReadWrite')
+                    })
+                }
+                return $null
+            }
+            
+            # Mock Get-Tenants to throw
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants {
+                throw 'Tenant cache unavailable'
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should fail - cannot verify tenant scope
+            $Response.StatusCode | Should -Not -Be 200
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+    }  # Close Context 'Fail-closed mutant tests'
 
     AfterAll {
         # Remove imported modules to prevent interference with other tests
