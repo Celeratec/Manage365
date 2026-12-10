@@ -2298,6 +2298,53 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         @($script:ExoCalls | ForEach-Object { $_.Cmdlet }) | Should -Contain 'Get-TransportRule'
     }
 
+    # M10: Endpoint .ROLE guard tests (Exchange.Security.ReadWrite is the endpoint's .ROLE)
+    It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
+        $script:AllowedPermissions = @('Exchange.SpamFilter.ReadWrite')
+        $AuditCountBefore = @($script:AuditCalls).Count
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                    MarkAsSpamFromAddressAuthFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite'
+        @($script:ExoCalls).Count | Should -Be 0
+        (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 1
+    }
+
+    It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
+        $script:AllowedPermissions = @('Exchange.TransportRule.ReadWrite')
+        $AuditCountBefore = @($script:AuditCalls).Count
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '3281675'
+                dryRun       = $false
+                Cmdlet       = 'Set-TransportRule'
+                Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+            }
+        } -TriggerMetadata $null
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite'
+        @($script:ExoCalls).Count | Should -Be 0
+        (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 1
+    }
+
     It 'refuses transport cmdlets without Exchange.TransportRule.ReadWrite' {
         $script:AllowedPermissions = @('Exchange.Security.ReadWrite')
         $AuditCountBefore = @($script:AuditCalls).Count
@@ -4493,6 +4540,45 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
+        # NIT: Whitespace trim on group type value
+        It 'NIT: group type with leading/trailing whitespace is detected' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('role-whitespace-group')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-whitespace-group') {
+                    return [pscustomobject]@{
+                        Role           = 'role-whitespace-group'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = '  Group  '; value = 'Sales' })
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
         # S12: Dispatcher scope filtering (targeting tenant outside dispatcher scope)
         It 'S12: dispatcher scope tenant-a only, targeting tenant-b → 403, 0 EXO calls' {
             InModuleScope -ModuleName CIPPCore {
@@ -4546,7 +4632,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body.Results | Should -Match 'requires|permission'
+            $Response.Body.Results | Should -Match 'Set-HostedContentFilterPolicy requires Exchange\.SpamFilter\.ReadWrite permission for tenantb\.onmicrosoft\.com\.'
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
