@@ -3552,6 +3552,123 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
+    It 'editor+customrole without SpamFilter permission gets 403 for Set-HostedContentFilterPolicy' {
+        InModuleScope -ModuleName CIPPCore {
+            $script:CippAccessUserContext = [pscustomobject]@{ User = 'user@example.com'; Roles = @('editor', 'customrole') }
+        }
+        
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+            param($RoleName)
+            if ($RoleName -eq 'customrole') {
+                return [pscustomobject]@{
+                    Role             = 'customrole'
+                    Permissions      = @('Exchange.Security.ReadWrite')  # No SpamFilter permission
+                    AllowedTenants   = @('tenant-a-id')
+                    BlockedTenants   = @()
+                    BlockedEndpoints = @()
+                }
+            }
+            return $null
+        }
+        
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{
+                'x-ms-client-principal'      = 'user@example.com'
+                'x-ms-client-principal-name' = 'user@example.com'
+            }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange.SpamFilter.ReadWrite'
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'editor+customrole without TransportRule permission gets 403 for Set-TransportRule' {
+        InModuleScope -ModuleName CIPPCore {
+            $script:CippAccessUserContext = [pscustomobject]@{ User = 'user@example.com'; Roles = @('editor', 'customrole') }
+        }
+        
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+            param($RoleName)
+            if ($RoleName -eq 'customrole') {
+                return [pscustomobject]@{
+                    Role             = 'customrole'
+                    Permissions      = @('Exchange.Security.ReadWrite')  # No TransportRule permission
+                    AllowedTenants   = @('tenant-a-id')
+                    BlockedTenants   = @()
+                    BlockedEndpoints = @()
+                }
+            }
+            return $null
+        }
+        
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{
+                'x-ms-client-principal'      = 'user@example.com'
+                'x-ms-client-principal-name' = 'user@example.com'
+            }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-TransportRule'
+                Parameters   = @{
+                    Identity = 'RuleA'
+                    Mode     = 'Enforce'
+                }
+            }
+        }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange.TransportRule.ReadWrite'
+        $script:RealModuleExoCalls.Count | Should -Be 0
+    }
+    
+    It 'editor without custom roles is allowed for Set-HostedContentFilterPolicy' {
+        InModuleScope -ModuleName CIPPCore {
+            $script:CippAccessUserContext = [pscustomobject]@{ User = 'editor@example.com'; Roles = @('editor') }
+        }
+        
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{
+                'x-ms-client-principal'      = 'editor@example.com'
+                'x-ms-client-principal-name' = 'editor@example.com'
+            }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $true
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request $Request -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        $script:RealModuleExoCalls.Count | Should -BeGreaterThan 0
+    }
+    
     AfterAll {
         # Remove imported modules to prevent interference with other tests
         Remove-Module CIPPHTTP -ErrorAction SilentlyContinue -Force

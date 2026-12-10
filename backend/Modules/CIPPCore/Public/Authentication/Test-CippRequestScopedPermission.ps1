@@ -137,9 +137,15 @@ function Test-CippRequestScopedPermission {
             }
         }
 
-        # Built-in roles (superadmin, admin, editor, readonly) bypass tenant-specific checks
-        # Custom roles add tenant restrictions on top of the base role permissions
-        if ($BaseRole.Name -in @('superadmin', 'admin', 'editor', 'readonly')) {
+        # admin/superadmin are not restricted by custom roles, so the base role decides.
+        if ($BaseRole.Name -in @('superadmin', 'admin')) {
+            return @{ Allowed = $true; Reason = $null }
+        }
+
+        # editor/readonly are restricted by their custom roles: fall through so the
+        # permission must also be granted there, unless the caller holds no custom role.
+        $CustomRoles = $UserRoles | Where-Object { $DefaultRoles -notcontains $_ }
+        if ($CustomRoles.Count -eq 0) {
             return @{ Allowed = $true; Reason = $null }
         }
     }
