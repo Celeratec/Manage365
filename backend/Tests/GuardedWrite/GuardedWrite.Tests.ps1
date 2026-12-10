@@ -4850,7 +4850,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('editor', 'role-array-bool')
+                $User.userRoles = @('superadmin', 'role-array-bool')
                 return $User
             }
             
@@ -4906,7 +4906,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('editor', 'role-array-bool-mixed')
+                $User.userRoles = @('superadmin', 'role-array-bool-mixed')
                 return $User
             }
             
@@ -4962,7 +4962,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('editor', 'role-array-mixed')
+                $User.userRoles = @('superadmin', 'role-array-mixed')
                 return $User
             }
             
@@ -5018,7 +5018,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             
             Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
                 param($User)
-                $User.userRoles = @('editor', 'role-array-mixed-literal')
+                $User.userRoles = @('superadmin', 'role-array-mixed-literal')
                 return $User
             }
             
