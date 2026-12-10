@@ -222,10 +222,17 @@ function Test-CippRequestScopedPermission {
             $HasBlockedTenants = $Role.BlockedTenants -and $Role.BlockedTenants.Count -gt 0
             
             # Check for tenant groups in AllowedTenants
+            # Support both PSCustomObject (from role config) and hashtable (from JSON deserialization)
             $HasGroupInAllowedTenants = $false
             if ($Role.AllowedTenants -and $Role.AllowedTenants.Count -gt 0) {
                 foreach ($Item in $Role.AllowedTenants) {
+                    # PSCustomObject shape
                     if ($Item -is [PSCustomObject] -and $Item.type -eq 'Group') {
+                        $HasGroupInAllowedTenants = $true
+                        break
+                    }
+                    # Hashtable shape (from JSON deserialization)
+                    if ($Item -is [hashtable] -and $Item['type'] -eq 'Group') {
                         $HasGroupInAllowedTenants = $true
                         break
                     }
