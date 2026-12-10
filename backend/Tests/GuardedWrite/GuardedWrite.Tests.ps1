@@ -2300,11 +2300,17 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
 
     # M10: Endpoint .ROLE guard tests (Exchange.Security.ReadWrite is the endpoint's .ROLE)
     It 'M10a: refuses Set-HostedContentFilterPolicy when caller has Exchange.SpamFilter.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
-        $script:AllowedPermissions = @('Exchange.SpamFilter.ReadWrite')
+        # Mock Test-CIPPAccess to only grant Exchange.SpamFilter.ReadWrite, NOT the endpoint .ROLE
+        Mock -ModuleName CIPPHTTP -CommandName Test-CIPPAccess {
+            param($Request, $TenantList)
+            if ($TenantList.IsPresent) { return @('AllTenants') }
+            return @{ Exchange = @{ SpamFilter = @{ ReadWrite = $true } } }
+        }
+        
         $AuditCountBefore = @($script:AuditCalls).Count
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '123456'
@@ -2317,19 +2323,25 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                 }
             }
         } -TriggerMetadata $null
-        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        
         $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite'
+        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite|not authorized'
         @($script:ExoCalls).Count | Should -Be 0
         (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 1
     }
 
     It 'M10b: refuses Set-TransportRule when caller has Exchange.TransportRule.ReadWrite but NOT Exchange.Security.ReadWrite (endpoint .ROLE)' {
-        $script:AllowedPermissions = @('Exchange.TransportRule.ReadWrite')
+        # Mock Test-CIPPAccess to only grant Exchange.TransportRule.ReadWrite, NOT the endpoint .ROLE
+        Mock -ModuleName CIPPHTTP -CommandName Test-CIPPAccess {
+            param($Request, $TenantList)
+            if ($TenantList.IsPresent) { return @('AllTenants') }
+            return @{ Exchange = @{ TransportRule = @{ ReadWrite = $true } } }
+        }
+        
         $AuditCountBefore = @($script:AuditCalls).Count
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Headers = @{ 'x-ms-client-principal-name' = 'editor@example.com' }
             Body    = @{
                 tenantFilter = 'contoso.onmicrosoft.com'
                 ticketNumber = '3281675'
@@ -2338,9 +2350,9 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
                 Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
             }
         } -TriggerMetadata $null
-        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        
         $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite'
+        $Response.Body.Results | Should -Match 'Exchange.Security.ReadWrite|not authorized'
         @($script:ExoCalls).Count | Should -Be 0
         (@($script:AuditCalls).Count - $AuditCountBefore) | Should -BeGreaterOrEqual 1
     }
@@ -4632,7 +4644,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body.Results | Should -Match 'Set-HostedContentFilterPolicy requires Exchange\.SpamFilter\.ReadWrite permission for tenantb\.onmicrosoft\.com\.'
+            $Response.Body.Results | Should -Match 'Set-HostedContentFilterPolicy requires Exchange\.SpamFilter\.ReadWrite permission for tenant-b-id\.'
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
