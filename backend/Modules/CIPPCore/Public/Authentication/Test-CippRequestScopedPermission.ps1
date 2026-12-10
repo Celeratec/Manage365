@@ -21,6 +21,10 @@ function Test-CippRequestScopedPermission {
     .PARAMETER PermissionName
         Display name for the permission in error messages
 
+    .PARAMETER EndpointName
+        Current endpoint name (e.g., 'ExecExoAllowlistedCmdlet'). When provided, denies
+        if any custom role blocks this endpoint - a blocked endpoint cannot supply permissions.
+
     .FUNCTIONALITY
         Internal
     #>
@@ -33,7 +37,10 @@ function Test-CippRequestScopedPermission {
         [string]$TenantFilter,
 
         [Parameter(Mandatory = $true)]
-        [string]$PermissionName
+        [string]$PermissionName,
+
+        [Parameter()]
+        [string]$EndpointName
     )
 
     # Access context is set by Test-CIPPAccess in this module's script scope
@@ -181,6 +188,18 @@ function Test-CippRequestScopedPermission {
             }
             if ($HasPermission) { $Role }
         })
+
+        # L1 security fix: A role that blocks this endpoint cannot supply permissions for it
+        if ($EndpointName) {
+            $BlockingRoles = @($GrantingRoles | Where-Object { $_.BlockedEndpoints -contains $EndpointName })
+            if ($BlockingRoles.Count -gt 0) {
+                $BlockingRoleName = $BlockingRoles[0].Role
+                return @{
+                    Allowed = $false
+                    Reason  = "$PermissionName requires $RequiredPermission, but your role '$BlockingRoleName' blocks this endpoint."
+                }
+            }
+        }
 
         if ($GrantingRoles.Count -eq 0) {
             return @{

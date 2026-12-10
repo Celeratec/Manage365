@@ -45,24 +45,27 @@ function Invoke-ExecExoAllowlistedCmdlet {
     $Plan = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet $Cmdlet -Parameters $Request.Body.Parameters
     if (-not $Plan.Allowed) {
         $Code = if ($Plan.Reason -match 'not on the allowlist|not allowed on') { [HttpStatusCode]::Forbidden } else { [HttpStatusCode]::BadRequest }
-        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Plan.Reason
+        # L5: failure audit carries Before (null at this stage)
+        $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $Plan.Reason
         return [HttpResponseContext]@{ StatusCode = $Code; Body = @{ Results = $Plan.Reason; Status = 'Failed'; AuditId = $AuditId } }
     }
 
     # Check Exchange.TransportRule.ReadWrite permission with tenant scope
     if ($Cmdlet -in $TransportCmdlets) {
-        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Transport-rule'
+        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.TransportRule.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Transport-rule' -EndpointName $APIName
         if (-not $PermCheck.Allowed) {
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            # L5: failure audit carries Before (null at this stage)
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $PermCheck.Reason
             return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
     }
 
     # Check Exchange.SpamFilter.ReadWrite permission with tenant scope
     if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
-        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.SpamFilter.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Set-HostedContentFilterPolicy'
+        $PermCheck = Test-CippRequestScopedPermission -RequiredPermission 'Exchange.SpamFilter.ReadWrite' -TenantFilter $Gate.Tenant -PermissionName 'Set-HostedContentFilterPolicy' -EndpointName $APIName
         if (-not $PermCheck.Allowed) {
-            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $PermCheck.Reason
+            # L5: failure audit carries Before (null at this stage)
+            $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $null -DryRun $Gate.WhatIf -Result $PermCheck.Reason
             return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::Forbidden; Body = @{ Results = $PermCheck.Reason; Status = 'Failed'; AuditId = $AuditId } }
         }
     }
@@ -143,7 +146,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
             # If rule is already in requested state, there's no state change to roll back
             $BeforeState = [string]$Before.State
             $RequestedAction = if ($Cmdlet -eq 'Enable-TransportRule') { 'Enabled' } else { 'Disabled' }
-            if ($BeforeState -ne $RequestedAction) {
+            # L3 security fix: Don't generate rollback if prior state is unknown/empty
+            if ($BeforeState -and $BeforeState -ne $RequestedAction) {
                 $Rollback = @{
                     Cmdlet     = $(if ($BeforeState -eq 'Enabled') { 'Enable-TransportRule' } else { 'Disable-TransportRule' })
                     Parameters = @{ Identity = $Plan.Parameters.Identity }
@@ -309,7 +313,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
         }
         
         $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -DryRun $false -Result $Message
-        $Body = @{ Results = $Message; Status = 'Failed'; AuditId = $AuditId; Before = $Before }
+        # L2: Distinguish Exchange refusal from CIPP permission denial
+        $Body = @{ Results = $Message; Status = 'Failed'; AuditId = $AuditId; Before = $Before; ErrorSource = 'Exchange' }
         if ($null -ne $Rollback) { $Body.Rollback = $Rollback }
         return [HttpResponseContext]@{ StatusCode = $StatusCode; Body = $Body }
     }
