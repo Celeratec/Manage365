@@ -3748,15 +3748,27 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
-        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
-            param($Principal)
-            return @('readonly', 'customrole-spamfilter')  # readonly base + custom with SpamFilter (readonly lacks Security)
+        Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+            param($User)
+            $User.userRoles = @('readonly', 'customrole-spamfilter')  # readonly base + custom with SpamFilter (readonly lacks Security)
+            return $User
         }
+        
+        $UserPrincipal = [pscustomobject]@{
+            identityProvider = 'aad'
+            userId           = 'user-oid'
+            userDetails      = 'user@example.com'
+            userRoles        = @('authenticated', 'anonymous')
+        }
+        $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
         
         $script:RealModuleExoCalls = @()
         $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Headers = @{
+                'x-ms-client-principal-name' = 'user@example.com'
+                'x-ms-client-principal'      = $EncodedPrincipal
+            }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
@@ -3790,15 +3802,27 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
-        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
-            param($Principal)
-            return @('readonly', 'customrole-transportrule')  # readonly base + custom with TransportRule (readonly lacks Security)
+        Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+            param($User)
+            $User.userRoles = @('readonly', 'customrole-transportrule')  # readonly base + custom with TransportRule (readonly lacks Security)
+            return $User
         }
+        
+        $UserPrincipal = [pscustomobject]@{
+            identityProvider = 'aad'
+            userId           = 'user-oid'
+            userDetails      = 'user@example.com'
+            userRoles        = @('authenticated', 'anonymous')
+        }
+        $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
         
         $script:RealModuleExoCalls = @()
         $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Headers = @{
+                'x-ms-client-principal-name' = 'user@example.com'
+                'x-ms-client-principal'      = $EncodedPrincipal
+            }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
@@ -3833,15 +3857,27 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             return $null
         }
         
-        Mock -ModuleName CIPPCore -CommandName Get-CIPPUserRoles {
-            param($Principal)
-            return @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
+        Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+            param($User)
+            $User.userRoles = @('editor', 'customrole-spamfilter')  # editor base (has Security) + custom with SpamFilter
+            return $User
         }
+        
+        $UserPrincipal = [pscustomobject]@{
+            identityProvider = 'aad'
+            userId           = 'user-oid'
+            userDetails      = 'user@example.com'
+            userRoles        = @('authenticated', 'anonymous')
+        }
+        $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
         
         $script:RealModuleExoCalls = @()
         $Response = New-CippCoreRequest -Request @{
             Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
-            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Headers = @{
+                'x-ms-client-principal-name' = 'user@example.com'
+                'x-ms-client-principal'      = $EncodedPrincipal
+            }
             Body    = @{
                 tenantFilter = 'tenant-a-id'
                 ticketNumber = '123456'
