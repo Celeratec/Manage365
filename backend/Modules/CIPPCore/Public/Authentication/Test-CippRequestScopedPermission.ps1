@@ -116,7 +116,7 @@ function Test-CippRequestScopedPermission {
             }
             # Wildcard matching: split on *, escape parts, rejoin with .*
             if ($Include.Contains('*')) {
-                $Parts = $Include -split '\*', -1
+                $Parts = $Include -split '\*'
                 $EscapedParts = $Parts | ForEach-Object { [regex]::Escape($_) }
                 $Pattern = '^' + ($EscapedParts -join '.*') + '$'
                 if ($RequiredPermission -match $Pattern) {
@@ -132,7 +132,7 @@ function Test-CippRequestScopedPermission {
             }
             # Wildcard matching for exclude patterns
             if ($Exclude.Contains('*')) {
-                $Parts = $Exclude -split '\*', -1
+                $Parts = $Exclude -split '\*'
                 $EscapedParts = $Parts | ForEach-Object { [regex]::Escape($_) }
                 $Pattern = '^' + ($EscapedParts -join '.*') + '$'
                 if ($RequiredPermission -match $Pattern) {

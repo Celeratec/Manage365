@@ -3293,6 +3293,11 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         # Set up environment
         $env:CIPPRootPath = $RepoRoot
         
+        # Clear cached base roles to force fresh load from cipp-roles.json
+        InModuleScope -ModuleName CIPPCore {
+            $script:CIPPBaseRoles = $null
+        }
+        
         # Mock New-ExoRequest for endpoint testing
         $script:RealModuleExoCalls = @()
         Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
