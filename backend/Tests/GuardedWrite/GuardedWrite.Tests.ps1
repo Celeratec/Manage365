@@ -3217,15 +3217,16 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
                 }
             }
             if ($Cmdlet -eq 'Get-TransportRule') {
-                return [pscustomobject]@{
-                    Name             = $cmdParams.Identity
-                    Identity         = $cmdParams.Identity
+                # Return array of rules (Before read for Set/Enable/Disable returns all rules)
+                return @([pscustomobject]@{
+                    Name             = if ($cmdParams.Identity) { $cmdParams.Identity } else { 'RuleA' }
+                    Identity         = if ($cmdParams.Identity) { $cmdParams.Identity } else { 'RuleA' }
                     Guid             = [guid]::NewGuid()
                     Priority         = 0
                     State            = 'Enabled'
                     Mode             = 'Enforce'
                     RuleErrorAction  = ''
-                }
+                })
             }
             if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -or $Cmdlet -eq 'Set-TransportRule') {
                 return [pscustomobject]@{ Success = $true }
@@ -3237,6 +3238,11 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         function Add-CIPPGuardedWriteAudit {
             param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $DryRun, $Result, $Before, $After, $Rollback)
             return 'audit-id-12345'
+        }
+        
+        # Mock Write-LogMessage (called by endpoint on errors)
+        function Write-LogMessage {
+            param($message, $API, $tenant, $sev, $user, $LogData)
         }
         
         # Load endpoint
