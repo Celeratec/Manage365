@@ -49,7 +49,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     if ($Cmdlet -in $TransportCmdlets) {
-        $Permissions = @(Get-CippRequestAllowedPermissions)
+        $Permissions = Get-CippRequestAllowedPermissions
+        if ($null -eq $Permissions) { $Permissions = @() }
         if ($Permissions -notcontains 'Exchange.TransportRule.ReadWrite') {
             $Reason = 'Transport-rule cmdlets through ExecExoAllowlistedCmdlet require Exchange.TransportRule.ReadWrite.'
             $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason
@@ -58,7 +59,8 @@ function Invoke-ExecExoAllowlistedCmdlet {
     }
 
     if ($Cmdlet -eq 'Set-HostedContentFilterPolicy') {
-        $Permissions = @(Get-CippRequestAllowedPermissions)
+        $Permissions = Get-CippRequestAllowedPermissions
+        if ($null -eq $Permissions) { $Permissions = @() }
         if ($Permissions -notcontains 'Exchange.SpamFilter.ReadWrite') {
             $Reason = 'Set-HostedContentFilterPolicy through ExecExoAllowlistedCmdlet requires Exchange.SpamFilter.ReadWrite.'
             $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result $Reason

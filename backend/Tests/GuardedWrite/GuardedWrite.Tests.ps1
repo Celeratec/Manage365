@@ -1085,12 +1085,12 @@ Describe 'ExecExoAllowlistedCmdlet allowlist' {
     It 'normalizes Set-HostedContentFilterPolicy ASF parameter values to title case' {
         $Lower = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'off'; MarkAsSpamWebBugsInHtml = 'on' }
         $Lower.Allowed | Should -BeTrue
-        $Lower.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
-        $Lower.Parameters.MarkAsSpamWebBugsInHtml | Should -Be 'On'
+        $Lower.Parameters.MarkAsSpamSpfRecordHardFail | Should -BeExactly 'Off'
+        $Lower.Parameters.MarkAsSpamWebBugsInHtml | Should -BeExactly 'On'
         $Upper = Get-CIPPExoAllowlistedCmdletPlan -Cmdlet 'Set-HostedContentFilterPolicy' -Parameters @{ Identity = 'Default'; IncreaseScoreWithImageLinks = 'OFF'; MarkAsSpamEmbedTagsInHtml = 'TEST' }
         $Upper.Allowed | Should -BeTrue
-        $Upper.Parameters.IncreaseScoreWithImageLinks | Should -Be 'Off'
-        $Upper.Parameters.MarkAsSpamEmbedTagsInHtml | Should -Be 'Test'
+        $Upper.Parameters.IncreaseScoreWithImageLinks | Should -BeExactly 'Off'
+        $Upper.Parameters.MarkAsSpamEmbedTagsInHtml | Should -BeExactly 'Test'
     }
 
     It 'rejects Set-HostedContentFilterPolicy with forbidden parameters' {
@@ -1233,7 +1233,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         }
         function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev) }
         function Get-CippException { param($Exception) [pscustomobject]@{ NormalizedError = 'exchange failed' } }
-        function Get-CippRequestAllowedPermissions { return @($script:AllowedPermissions) }
+        function Get-CippRequestAllowedPermissions { , @($script:AllowedPermissions) }
         $script:ForceNoArchive = $false
         $script:ForceMailboxReadError = $false
         $script:ForceMalwareFilterGetError = $false
@@ -1926,8 +1926,8 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $Response.StatusCode | Should -Be 200
         $SetCall = $script:ExoCalls | Where-Object { $_.Cmdlet -eq 'Set-HostedContentFilterPolicy' }
         $SetCall | Should -Not -BeNullOrEmpty
-        $SetCall.Params.MarkAsSpamSpfRecordHardFail | Should -Be 'Off'
-        $SetCall.Params.IncreaseScoreWithImageLinks | Should -Be 'Test'
+        $SetCall.Params.MarkAsSpamSpfRecordHardFail | Should -BeExactly 'Off'
+        $SetCall.Params.IncreaseScoreWithImageLinks | Should -BeExactly 'Test'
     }
 
     It 'returns 403 for non-ASF parameters on Set-HostedContentFilterPolicy' {
@@ -2051,6 +2051,79 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $Response.Body.Rollback.Parameters.MarkAsSpamSpfRecordHardFail | Should -Be 'On'
     }
 
+    It 'flags rollback as incomplete when NO requested keys are present in Before (W3)' {
+        # Policy with NO ASF settings at all
+        $OriginalHostedContentFilter = $script:HostedContentFilterPolicy
+        $script:HostedContentFilterPolicy = [pscustomobject]@{
+            Identity                      = 'CIPP Default Spam Filter Policy'
+            AllowedSenders                = @()
+            BlockedSenderDomains          = @()
+        }
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $true
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                    IncreaseScoreWithImageLinks   = 'Test'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:HostedContentFilterPolicy = $OriginalHostedContentFilter
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Rollback | Should -Not -BeNullOrEmpty
+        $Response.Body.Rollback.RollbackIncomplete | Should -BeTrue
+        $Response.Body.Rollback.MissingKeys.Count | Should -Be 2
+        $Response.Body.Rollback.MissingKeys | Should -Contain 'MarkAsSpamSpfRecordHardFail'
+        $Response.Body.Rollback.MissingKeys | Should -Contain 'IncreaseScoreWithImageLinks'
+    }
+
+    It 'makes zero New-ExoRequest calls when SpamFilter permission is denied (X01)' {
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite')
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $true
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                      = 'CIPP Default Spam Filter Policy'
+                    MarkAsSpamSpfRecordHardFail   = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $Response.StatusCode | Should -Be 403
+        @($script:ExoCalls).Count | Should -Be 0
+    }
+
+    It 'allows other cmdlets without Exchange.SpamFilter.ReadWrite (X03)' {
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite')
+        $ResponseAccepted = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $true
+                Cmdlet       = 'Set-AcceptedDomain'
+                Parameters   = @{
+                    Identity   = 'contoso.com'
+                    DomainType = 'Authoritative'
+                }
+            }
+        } -TriggerMetadata $null
+        $script:AllowedPermissions = @('Exchange.Security.ReadWrite', 'Exchange.SpamFilter.ReadWrite', 'Exchange.TransportRule.ReadWrite')
+        $ResponseAccepted.StatusCode | Should -Be 200
+    }
+
     It 'has Exchange.Security.ReadWrite as the endpoint role (not Exchange.SpamFilter.ReadWrite)' {
         $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
         $EndpointPath = Join-Path $RepoRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Email-Exchange/Administration/Invoke-ExecExoAllowlistedCmdlet.ps1'
@@ -2058,6 +2131,7 @@ Describe 'ExecExoAllowlistedCmdlet endpoint dryRun behavior' {
         $EndpointContent | Should -Match '\.ROLE\s+Exchange\.Security\.ReadWrite'
         $EndpointContent | Should -Not -Match '\.ROLE\s+Exchange\.SpamFilter\.ReadWrite'
     }
+
 
     It 'rejects Set-HostedContentFilterPolicy with invalid Identity at endpoint level and returns 400' {
         $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
