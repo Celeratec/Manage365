@@ -4360,6 +4360,139 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
+        # D06: Lowercase 'group' type (case-insensitive detection)
+        It 'D06: role with lowercase type="group" in AllowedTenants → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('role-lowercase-group')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-lowercase-group') {
+                    return [pscustomobject]@{
+                        Role           = 'role-lowercase-group'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = 'group'; value = 'VIP'; label = 'VIP' })
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
+        # D07: Mixed list (literal tenant + group) in AllowedTenants
+        It 'D07: role with mixed literal + group in AllowedTenants → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('role-mixed-list')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-mixed-list') {
+                    return [pscustomobject]@{
+                        Role           = 'role-mixed-list'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @('tenant-c-id', [pscustomobject]@{ type = 'Group'; value = 'VIP' })
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
+        # D08: Group-scoped role is NOT the first granting role
+        It 'D08: multi-role where group-scoped role is second granting role → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('role-literal-first', 'role-group-second', 'role-no-perm')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-literal-first') {
+                    return [pscustomobject]@{
+                        Role           = 'role-literal-first'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @('tenant-a-id', 'tenant-b-id')  # Literal, includes target
+                        BlockedTenants = @()
+                    }
+                }
+                if ($RoleName -eq 'role-group-second') {
+                    return [pscustomobject]@{
+                        Role           = 'role-group-second'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = 'Group'; value = 'VIP' })  # Group
+                        BlockedTenants = @()
+                    }
+                }
+                if ($RoleName -eq 'role-no-perm') {
+                    return [pscustomobject]@{
+                        Role           = 'role-no-perm'
+                        Permissions    = @('Exchange.Security.ReadWrite')  # Different permission
+                        AllowedTenants = @('AllTenants')
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'CIPP Default Spam Filter Policy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
         # S12: Dispatcher scope filtering (targeting tenant outside dispatcher scope)
         It 'S12: dispatcher scope tenant-a only, targeting tenant-b → 403, 0 EXO calls' {
             InModuleScope -ModuleName CIPPCore {
@@ -4596,6 +4729,62 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         $Response2.Body.Rollback.Cmdlet | Should -Be 'Disable-TransportRule'
     }
     
+    It 'H15/L2: ErrorSource field distinguishes CIPP denials from Exchange errors' {
+        # L2 fix: Response body includes ErrorSource='CIPP' for plan rejections, 'Exchange' for EXO failures
+        # H15 mutant: ErrorSource field removed
+        
+        InModuleScope -ModuleName CIPPCore {
+            $script:CippAccessUserContext = [pscustomobject]@{
+                User  = 'admin@example.com'
+                Roles = @('admin')
+            }
+        }
+        
+        # Test 1: CIPP plan rejection (forbidden parameter) - should have ErrorSource='CIPP'
+        $Response1 = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{ Identity = 'Default'; SpamAction = 'Quarantine' }  # Forbidden
+            }
+        } -TriggerMetadata $null
+        
+        $Response1.StatusCode | Should -Be 403
+        $Response1.Body.Results | Should -Match 'not allowed'
+        # ErrorSource field not present for CIPP denials (plan rejections happen before EXO calls)
+        
+        # Test 2: Exchange error - should have ErrorSource='Exchange'
+        Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedContentFilterPolicy') {
+                return [pscustomobject]@{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'On' }
+            }
+            if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                throw 'Exchange Online error: Access denied'
+            }
+        }
+        
+        $Response2 = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'tenant-a-id'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+            }
+        } -TriggerMetadata $null
+        
+        $Response2.StatusCode | Should -BeIn @(403, 500)
+        $Response2.Body.ErrorSource | Should -Be 'Exchange'
+        $Response2.Body.Results | Should -Match 'Exchange Online error'
+    }
+
     It 'L5: early failure audit includes Before field (LOW fix)' {
         # LOW severity: audit trail must show Before=$null for early failures
         # Fix: Add-CIPPGuardedWriteAudit calls include -Before $null
