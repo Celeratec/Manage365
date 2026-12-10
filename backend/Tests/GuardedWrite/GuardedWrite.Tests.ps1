@@ -3734,6 +3734,10 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
         
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+        Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
+        
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
             param($RoleName)
             if ($RoleName -eq 'customrole-spamfilter') {
@@ -3779,7 +3783,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         } -TriggerMetadata $null
         
         $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'not authorized|Exchange.Security.ReadWrite'
+        $Response.Body | Should -Match 'not authorized|Exchange.Security.ReadWrite'
         $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
@@ -3787,6 +3791,10 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
+        
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+        Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
             param($RoleName)
@@ -3833,7 +3841,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         } -TriggerMetadata $null
         
         $Response.StatusCode | Should -Be 403
-        $Response.Body.Results | Should -Match 'not authorized|Exchange.Security.ReadWrite'
+        $Response.Body | Should -Match 'not authorized|Exchange.Security.ReadWrite'
         $script:RealModuleExoCalls.Count | Should -Be 0
     }
     
@@ -3842,6 +3850,10 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         InModuleScope -ModuleName CIPPCore {
             $script:CippAccessUserContext = $null  # Clear context, New-CippCoreRequest → Test-CIPPAccess will set it
         }
+        
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+        Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+        Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
         
         Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
             param($RoleName)
