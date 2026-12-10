@@ -6,6 +6,7 @@ function Invoke-ExecExoAllowlistedCmdlet {
         Exchange.Security.ReadWrite
     .DESCRIPTION
         Runs one allowlisted Exchange cmdlet. Any other cmdlet or parameter returns 403 and is audited. Requires tenantFilter, ticketNumber (6 to 8 digits), and dryRun.
+        Set-HostedContentFilterPolicy also requires Exchange.SpamFilter.ReadWrite.
         Set-Mailbox: Identity and CustomAttribute1 through CustomAttribute15.
         New-ServicePrincipal: AppId, ObjectId, ServiceId, DisplayName.
         New-ManagementScope: Name and RecipientRestrictionFilter (1024 characters max).
