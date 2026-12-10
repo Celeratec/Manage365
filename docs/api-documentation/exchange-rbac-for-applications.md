@@ -92,3 +92,14 @@ pwsh scripts/security/Test-AppOnlyMailboxAccess.ps1 `
 ## Related
 
 - [Guarded tenant writes](guarded-writes.md)
+
+## Additional permission requirements for specific cmdlets (ExecExoAllowlistedCmdlet)
+
+The `ExecExoAllowlistedCmdlet` endpoint requires **`Exchange.Security.ReadWrite`** for all allowlisted cmdlets. Some cmdlets have **additional** per-cmdlet permission requirements:
+
+| Cmdlet | Additional Permission Required |
+| --- | --- |
+| `Set-HostedContentFilterPolicy` | **`Exchange.SpamFilter.ReadWrite`** |
+| `Set-TransportRule`, `Enable-TransportRule`, `Disable-TransportRule` | **`Exchange.TransportRule.ReadWrite`** |
+
+**Superadmin**, **admin**, and **editor** base roles have all permissions via the `*.ReadWrite` wildcard. Custom roles need explicit grants for both the endpoint role and any additional per-cmdlet requirements. Requests without the required permissions return **403** with zero Exchange calls.

@@ -3163,3 +3163,557 @@ Describe 'GuardedWrite config path resolution (Freshdesk #3280061)' {
         }
     }
 }
+
+Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlistedCmdlet RBAC checks' {
+    BeforeAll {
+        # Define required types
+        class HttpResponseContext { [int]$StatusCode; [object]$Body; [object]$Headers }
+        $Accelerators = [PowerShell].Assembly.GetType('System.Management.Automation.TypeAccelerators')
+        if (-not $Accelerators::Get.ContainsKey('HttpStatusCode')) { $Accelerators::Add('HttpStatusCode', [System.Net.HttpStatusCode]) }
+        if (-not $Accelerators::Get.ContainsKey('HttpResponseContext')) { $Accelerators::Add('HttpResponseContext', [HttpResponseContext]) }
+        
+        $script:RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
+        $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+        
+        # Set up environment for real cipp-roles.json
+        $script:OriginalCIPPRootPath = $env:CIPPRootPath
+        $env:CIPPRootPath = $script:RepoRoot
+        
+        # Mock Get-CippHttpPermissions to return permission universe (like RolePermissionLayout.Tests.ps1)
+        $script:PermissionUniverse = @(
+            'CIPP.Core.Read', 'CIPP.Core.ReadWrite'
+            'Exchange.Security.Read', 'Exchange.Security.ReadWrite'
+            'Exchange.SpamFilter.Read', 'Exchange.SpamFilter.ReadWrite'
+            'Exchange.TransportRule.Read', 'Exchange.TransportRule.ReadWrite'
+            'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite'
+        )
+        function Get-CippHttpPermissions { $script:PermissionUniverse }
+        
+        # Dot-source REAL authentication functions (not stubs)
+        . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        . (Join-Path $AuthDir 'Get-CippAllowedPermissions.ps1')
+        
+        # Mock New-ExoRequest for endpoint testing
+        $script:RealFunctionExoCalls = @()
+        function New-ExoRequest {
+            param($Cmdlet, $Tenant, $cmdParams, $UseSystemMailbox, $NoAuthCheck, $Anchor)
+            $script:RealFunctionExoCalls += [pscustomobject]@{
+                Cmdlet            = $Cmdlet
+                Tenant            = $Tenant
+                Params            = $cmdParams
+                UseSystemMailbox  = $UseSystemMailbox
+                NoAuthCheck       = $NoAuthCheck
+                Anchor            = $Anchor
+            }
+            # Return mock data
+            if ($Cmdlet -eq 'Get-HostedContentFilterPolicy') {
+                return [pscustomobject]@{
+                    Identity                    = $cmdParams.Identity
+                    MarkAsSpamSpfRecordHardFail = 'On'
+                }
+            }
+            if ($Cmdlet -eq 'Get-TransportRule') {
+                return [pscustomobject]@{
+                    Name             = $cmdParams.Identity
+                    Identity         = $cmdParams.Identity
+                    Guid             = [guid]::NewGuid()
+                    Priority         = 0
+                    State            = 'Enabled'
+                    Mode             = 'Enforce'
+                    RuleErrorAction  = ''
+                }
+            }
+            if ($Cmdlet -eq 'Set-HostedContentFilterPolicy' -or $Cmdlet -eq 'Set-TransportRule') {
+                return [pscustomobject]@{ Success = $true }
+            }
+            return $null
+        }
+        
+        # Mock Add-CIPPGuardedWriteAudit
+        function Add-CIPPGuardedWriteAudit {
+            param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $DryRun, $Result, $Before, $After, $Rollback)
+            return 'audit-id-12345'
+        }
+        
+        # Load endpoint
+        $EndpointPath = Join-Path $script:RepoRoot 'Modules/CIPPHTTP/Public/Entrypoints/HTTP Functions/Email-Exchange/Administration/Invoke-ExecExoAllowlistedCmdlet.ps1'
+        . $EndpointPath
+        
+        # Load plan function
+        $PlanPath = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Get-CIPPExoAllowlistedCmdletPlan.ps1'
+        . $PlanPath
+        
+        # Mock guarded write validation (mimics Test-CIPPGuardedWriteRequest without rate limiting)
+        function Test-CIPPGuardedWriteRequest {
+            param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
+            $Tenant = [string]($Request.Body.tenantFilter | Select-Object -First 1)
+            $Ticket = [string]($Request.Body.ticketNumber | Select-Object -First 1)
+            if ([string]::IsNullOrWhiteSpace($Tenant)) {
+                return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
+            }
+            if ($Ticket -notmatch '^\d{6,8}$') {
+                return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
+            }
+            
+            $DryRunRaw = $Request.Body.dryRun
+            $WhatIf = [bool]$DefaultDryRun
+            if ($null -ne $DryRunRaw -and "$DryRunRaw" -ne '') {
+                # Handle both boolean and string values
+                if ($DryRunRaw -is [bool]) {
+                    $WhatIf = $DryRunRaw
+                } elseif ("$DryRunRaw" -in @('true', 'false', '1', '0', 'True', 'False')) {
+                    $WhatIf = "$DryRunRaw" -in @('true', 'True', '1')
+                } else {
+                    return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
+                }
+            }
+            
+            $Caller = 'API'
+            $Principal = [string]$Request.Headers.'x-ms-client-principal-name'
+            if (-not [string]::IsNullOrWhiteSpace($Principal)) { $Caller = $Principal }
+            
+            return [pscustomobject]@{
+                Ok         = $true
+                StatusCode = 200
+                Tenant     = $Tenant
+                Ticket     = $Ticket
+                WhatIf     = $WhatIf
+                DryRun     = $WhatIf
+                Reason     = $null
+                Caller     = $Caller
+            }
+        }
+    }
+    
+    AfterAll {
+        $env:CIPPRootPath = $script:OriginalCIPPRootPath
+    }
+    
+    BeforeEach {
+        $script:RealFunctionExoCalls = @()
+        $script:CippAllowedPermissionsStorage = $null
+    }
+    
+    It 'superadmin gets 200 on Set-HostedContentFilterPolicy with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        $Response.Body.Status | Should -Be 'Success'
+        @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
+    }
+    
+    It 'admin gets 200 on Set-HostedContentFilterPolicy with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('admin') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
+    }
+    
+    It 'editor gets 200 on Set-HostedContentFilterPolicy with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('editor') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
+    }
+    
+    It 'readonly gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange\.SpamFilter\.ReadWrite'
+        @($script:RealFunctionExoCalls).Count | Should -Be 0
+    }
+    
+    It 'no-role (anonymous) gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('anonymous') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-HostedContentFilterPolicy'
+                Parameters   = @{
+                    Identity                    = 'Default'
+                    MarkAsSpamSpfRecordHardFail = 'Off'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        @($script:RealFunctionExoCalls).Count | Should -Be 0
+    }
+    
+    It 'superadmin gets 200 on Set-TransportRule with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-TransportRule'
+                Parameters   = @{
+                    Identity = 'RuleA'
+                    Mode     = 'Enforce'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
+    }
+    
+    It 'editor gets 200 on Set-TransportRule with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('editor') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-TransportRule'
+                Parameters   = @{
+                    Identity = 'RuleA'
+                    Mode     = 'Enforce'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 200
+        @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
+    }
+    
+    It 'readonly gets 403 with 0 Exchange calls on Set-TransportRule with REAL Get-CippRequestAllowedPermissions' {
+        $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
+        
+        $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+            Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+            Headers = @{ 'x-ms-client-principal-name' = 'user@example.com' }
+            Body    = @{
+                tenantFilter = 'contoso.onmicrosoft.com'
+                ticketNumber = '123456'
+                dryRun       = $false
+                Cmdlet       = 'Set-TransportRule'
+                Parameters   = @{
+                    Identity = 'RuleA'
+                    Mode     = 'Enforce'
+                }
+            }
+        } -TriggerMetadata $null
+        
+        $Response.StatusCode | Should -Be 403
+        $Response.Body.Results | Should -Match 'Exchange\.TransportRule\.ReadWrite'
+        @($script:RealFunctionExoCalls).Count | Should -Be 0
+    }
+    
+    It 'dependency returning null gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            # Mock Get-CippRequestAllowedPermissions to return null
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { return $null }
+            
+            $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('superadmin') }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            # Restore real function
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning empty string gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { return '' }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning wrong permission gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { , @('Exchange.SpamFilter.Read') }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning permission with extra X gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { , @('Exchange.SpamFilter.ReadWriteX') }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning hashtable gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { return @{ Permission = 'Exchange.SpamFilter.ReadWrite' } }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning padded permission gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { , @(' Exchange.SpamFilter.ReadWrite ') }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{
+                        Identity                    = 'Default'
+                        MarkAsSpamSpfRecordHardFail = 'Off'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning null gets 403 with 0 Exchange calls on Set-TransportRule' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { return $null }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{
+                        Identity = 'RuleA'
+                        Mode     = 'Enforce'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+    
+    It 'dependency returning wrong permission gets 403 with 0 Exchange calls on Set-TransportRule' {
+        try {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            function Get-CippRequestAllowedPermissions { , @('Exchange.TransportRule.Read') }
+            $script:CippAllowedPermissionsStorage = $null
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'contoso.onmicrosoft.com'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{
+                        Identity = 'RuleA'
+                        Mode     = 'Enforce'
+                    }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            @($script:RealFunctionExoCalls).Count | Should -Be 0
+        } finally {
+            Remove-Item Function:\Get-CippRequestAllowedPermissions -ErrorAction SilentlyContinue
+            $AuthDir = Join-Path $script:RepoRoot 'Modules/CIPPCore/Public/Authentication'
+            . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
+        }
+    }
+}
