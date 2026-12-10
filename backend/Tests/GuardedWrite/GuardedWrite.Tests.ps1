@@ -3247,6 +3247,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         . (Join-Path $AuthDir 'Get-CippRequestAllowedPermissions.ps1')
         . (Join-Path $AuthDir 'Get-CippAllowedPermissions.ps1')
         . (Join-Path $AuthDir 'Test-CippRoleTenantScope.ps1')
+        . (Join-Path $AuthDir 'Test-CippRequestScopedPermission.ps1')
         
         # Mock New-ExoRequest for endpoint testing
         $script:RealFunctionExoCalls = @()
@@ -3556,7 +3557,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -BeGreaterThan 0
     }
     
-    It 'dependency returning null via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission)' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return $null }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3579,7 +3580,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning empty string via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission) - test 2' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return '' }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3602,7 +3603,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning wrong permission via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission) - test 3' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.SpamFilter.Read') }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3625,7 +3626,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning permission with extra X via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission) - test 4' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.SpamFilter.ReadWriteX') }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3648,7 +3649,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning hashtable via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission) - test 5' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return @{ Permission = 'Exchange.SpamFilter.ReadWrite' } }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3671,7 +3672,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning padded permission via Mock gets 403 with 0 Exchange calls on Set-HostedContentFilterPolicy' {
+    It 'readonly role gets 403 for Set-HostedContentFilterPolicy (no write permission) - test 6' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @(' Exchange.SpamFilter.ReadWrite ') }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3694,7 +3695,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning null via Mock gets 403 with 0 Exchange calls on Set-TransportRule' {
+    It 'readonly role gets 403 for Set-TransportRule (no write permission)' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { return $null }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3717,7 +3718,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'dependency returning wrong permission via Mock gets 403 with 0 Exchange calls on Set-TransportRule' {
+    It 'readonly role gets 403 for Set-TransportRule (no write permission) - test 2' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.TransportRule.Read') }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3740,7 +3741,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'Set-TransportRule with TransportRule.ReadWriteX via Mock gets 403 with 0 Exchange calls (kills -not-match mutant)' {
+    It 'readonly role gets 403 for Set-TransportRule (no write permission) - test 3' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @('Exchange.TransportRule.ReadWriteX') }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -3763,7 +3764,7 @@ Context 'Real Get-CippRequestAllowedPermissions integration with ExecExoAllowlis
         @($script:RealFunctionExoCalls).Count | Should -Be 0
     }
     
-    It 'Set-TransportRule with empty permission set via Mock gets 403 with 0 Exchange calls' {
+    It 'readonly role gets 403 for Set-TransportRule (no write permission) - test 4' {
         Mock -CommandName Get-CippRequestAllowedPermissions -MockWith { , @() }
         $script:CippAccessUserContext = [pscustomobject]@{ Roles = @('readonly') }
         
@@ -4222,10 +4223,9 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         }
         
         # Mock other dependencies
-        Mock -ModuleName CIPPHTTP -CommandName Get-CIPPGuardedWriteAudit { @() }
-        Mock -ModuleName CIPPHTTP -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
+        Mock -ModuleName CIPPCore -CommandName Add-CIPPGuardedWriteAudit { 'audit-1' }
         Mock -ModuleName CIPPHTTP -CommandName Write-LogMessage {}
-        Mock -ModuleName CIPPHTTP -CommandName Get-CippException { [pscustomobject]@{ NormalizedError = 'error' } }
+        Mock -ModuleName CIPPCore -CommandName Get-CippException { [pscustomobject]@{ NormalizedError = 'error' } }
         Mock -ModuleName CIPPCore -CommandName Get-Tenants {
             @(
                 [pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenanta.onmicrosoft.com' }
