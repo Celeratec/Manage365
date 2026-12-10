@@ -35,10 +35,18 @@ function Get-TenantGroups {
         $script:TenantGroupsCacheTTL = (New-TimeSpan -Minutes 5)
     }
 
-    $CacheKey = "$GroupId|$TenantFilter|$($Dynamic.IsPresent)"
-
-    # An empty allowed list means no groups, not every group; checked before the cache so a result cached under a wider scope never answers
+    # Strix Security MEDIUM: Include caller's group scope in cache key to prevent
+    # serving one caller's filtered results to another caller with different scope
     $GroupScoped = $script:CippAllowedGroupsStorage -and $null -ne $script:CippAllowedGroupsStorage.Value
+    $ScopeKey = if ($GroupScoped) {
+        # Sort and join allowed groups to create a stable cache key component
+        ($script:CippAllowedGroupsStorage.Value | Sort-Object) -join ','
+    } else {
+        'unscoped'
+    }
+    $CacheKey = "$GroupId|$TenantFilter|$($Dynamic.IsPresent)|$ScopeKey"
+
+    # Early return for group-scoped callers requesting a group outside their scope
     if ($GroupId -and $GroupScoped -and $script:CippAllowedGroupsStorage.Value -notcontains $GroupId) {
         return @()
     }

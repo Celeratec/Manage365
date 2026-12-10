@@ -34,9 +34,23 @@ function Expand-CippScopeTenantItem {
     foreach ($Item in $Items) {
         if ($Item -is [PSCustomObject] -and $Item.type -eq 'Group') {
             try {
-                $GroupMembers = Expand-CIPPTenantGroups -TenantFilter @($Item)
+                # Strix Security MEDIUM: Use -BypassScopeFilter -FailOnUnresolvedGroup for blocked groups
+                # to prevent authorization bypass when blocked groups are filtered out or unresolvable.
+                # Blocked groups must fail closed: an unresolvable block should deny the entire scope,
+                # not collapse to empty and allow everything else through.
+                if ($Kind -eq 'blocked') {
+                    $GroupMembers = Expand-CIPPTenantGroups -TenantFilter @($Item) -BypassScopeFilter -FailOnUnresolvedGroup
+                } else {
+                    # Allowed groups use default behavior (can expand to nothing if unresolvable)
+                    $GroupMembers = Expand-CIPPTenantGroups -TenantFilter @($Item)
+                }
                 $GroupMembers | ForEach-Object { $_.addedFields.customerId }
             } catch {
+                # For blocked groups, rethrow to prevent caching an empty block list
+                if ($Kind -eq 'blocked') {
+                    throw "Cannot expand blocked tenant group '$($Item.label)': $($_.Exception.Message)"
+                }
+                # For allowed groups, warn and continue (contributes nothing to allowed list)
                 Write-Warning "Failed to expand $Kind tenant group '$($Item.label)': $($_.Exception.Message)"
             }
         } else {
