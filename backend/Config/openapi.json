@@ -26709,6 +26709,9 @@
           "403": {
             "description": "Forbidden - caller lacks the required RBAC role"
           },
+          "404": {
+            "description": "Not found"
+          },
           "500": {
             "description": "Internal server error"
           }
