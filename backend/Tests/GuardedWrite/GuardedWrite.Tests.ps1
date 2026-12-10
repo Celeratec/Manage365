@@ -3969,6 +3969,217 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
     
     # Step B: Reproduction tests for security fixes H1, M1, L1, L3, L5, and -FailOnUnresolvedGroup
     
+    # Behavioral tests for scoped role denial (driven through real entry point with mocked New-ExoRequest)
+    
+    Context 'Scoped roles denied for guarded Exchange writes' {
+        BeforeAll {
+            # Set up New-CippCoreRequest dispatcher mock
+            Mock -ModuleName CIPPHTTP -CommandName New-CippCoreRequest {
+                param($Request, $Metadata, $FunctionName)
+                # Dispatch to the real function
+                & "Invoke-$FunctionName" -Request $Request -TriggerMetadata $Metadata
+            }
+        }
+        
+        BeforeEach {
+            $script:RealModuleExoCalls = @()
+        }
+        
+        It 'role with blocked tenant gets 403 with 0 Exchange calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'scoped@example.com'
+                    Roles = @('scoped-role')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'scoped-role') {
+                    return [pscustomobject]@{
+                        Role           = 'scoped-role'
+                        Permissions    = @('Exchange.TransportRule.ReadWrite')
+                        AllowedTenants = @()
+                        BlockedTenants = @('blocked-tenant-id')
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'tenant-scoped roles|tenant restrictions'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+        
+        It 'role with blocked group gets 403 with 0 Exchange calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'scoped@example.com'
+                    Roles = @('scoped-role')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'scoped-role') {
+                    return [pscustomobject]@{
+                        Role           = 'scoped-role'
+                        Permissions    = @('Exchange.TransportRule.ReadWrite')
+                        AllowedTenants = @()
+                        BlockedTenants = @([PSCustomObject]@{ type = 'Group'; value = 'blocked-group-id'; label = 'Blocked Group' })
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'tenant-scoped roles|tenant restrictions'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+        
+        It 'role with allowed-tenant list not including target gets 403 with 0 Exchange calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'scoped@example.com'
+                    Roles = @('scoped-role')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'scoped-role') {
+                    return [pscustomobject]@{
+                        Role           = 'scoped-role'
+                        Permissions    = @('Exchange.TransportRule.ReadWrite')
+                        AllowedTenants = @('other-tenant-id')  # Not including target
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'scoped@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'tenant-scoped roles|tenant restrictions'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+        
+        It 'exception during scope check gets 403 with 0 Exchange calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                throw 'Role table unavailable'
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+        
+        It 'unrestricted role succeeds with exactly one Set call' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+                $script:CIPPBaseRoles = $null  # Force reload
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 200
+            $Response.Body.Status | Should -Be 'Success'
+            @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-TransportRule' }).Count | Should -Be 1
+        }
+        
+        It 'dryRun makes zero Set calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+                $script:CIPPBaseRoles = $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $true
+                    Cmdlet       = 'Set-TransportRule'
+                    Parameters   = @{ Identity = 'RuleA'; Mode = 'Enforce' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 200
+            $Response.Body.Status | Should -Be 'DryRun'
+            @($script:RealModuleExoCalls | Where-Object { $_.Cmdlet -eq 'Set-TransportRule' }).Count | Should -Be 0
+        }
+    }
+    
     It 'L1: endpoint blocking prevents execution even when permission grants (LOW fix)' {
         # LOW severity: role.BlockedEndpoints must deny even if role grants the permission
         # Fix: Test-CippRequestScopedPermission checks -EndpointName against BlockedEndpoints
