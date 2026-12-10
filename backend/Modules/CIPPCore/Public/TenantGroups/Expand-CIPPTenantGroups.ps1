@@ -10,15 +10,20 @@ function Expand-CIPPTenantGroups {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param (
         [Parameter(Mandatory = $true)]
-        $TenantFilter
+        $TenantFilter,
+        [switch]$BypassScopeFilter
     )
-    $TenantList = Get-Tenants -IncludeErrors
+    $TenantList = Get-Tenants -IncludeErrors -BypassScopeFilter:$BypassScopeFilter
     $ExpandedGroups = $TenantFilter | ForEach-Object {
         $FilterValue = $_
         # Group lookup
         if ($_.type -eq 'Group') {
             $GroupResult = Get-TenantGroups -GroupId $_.value
-            $members = if ($GroupResult) { $GroupResult.members } else { @() }
+            if (-not $GroupResult) {
+                # Group doesn't exist - throw to let caller decide fail-open or fail-closed
+                throw "Tenant group '$($_.value)' (label: '$($_.label)') does not exist or could not be loaded."
+            }
+            $members = $GroupResult.members
             $TenantList | Where-Object -Property customerId -In $members.customerId | ForEach-Object {
                 $GroupMember = $_
                 [PSCustomObject]@{
