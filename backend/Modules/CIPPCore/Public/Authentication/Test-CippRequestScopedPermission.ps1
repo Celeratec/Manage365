@@ -233,56 +233,32 @@ function Test-CippRequestScopedPermission {
                 foreach ($Item in $Role.AllowedTenants) {
                     # PSCustomObject shape (case-insensitive, trim whitespace, fail closed on non-string/array)
                     if ($Item -is [PSCustomObject] -and $Item.type) {
-                        # Fail closed: array, non-string, or any element='Group' → restricted (B1: array cast joins with space)
-                        if ($Item.type -is [array]) {
-                            # Array type: check if any element -ieq 'Group' → deny
-                            foreach ($Element in $Item.type) {
-                                if ([string]$Element -ieq 'Group') {
-                                    $HasGroupInAllowedTenants = $true
-                                    break
-                                }
-                            }
-                            if ($HasGroupInAllowedTenants) { break }
-                        }
-                        elseif ($Item.type -isnot [string]) {
-                            # Non-string, non-array (e.g., $true, number) → deny
+                        # Fail closed: array or non-string type → deny (B1: reject malformed data)
+                        if ($Item.type -isnot [string]) {
+                            # Non-string (including arrays, booleans, numbers) → deny
                             $HasGroupInAllowedTenants = $true
                             break
                         }
-                        else {
-                            # Single string: trim and check
-                            $TypeValue = [string]$Item.type
-                            if ($TypeValue.Trim() -ieq 'Group') {
-                                $HasGroupInAllowedTenants = $true
-                                break
-                            }
+                        # Single string: trim and check
+                        $TypeValue = [string]$Item.type
+                        if ($TypeValue.Trim() -ieq 'Group') {
+                            $HasGroupInAllowedTenants = $true
+                            break
                         }
                     }
                     # Hashtable shape (from JSON deserialization, case-insensitive, trim whitespace, fail closed on non-string/array)
                     if ($Item -is [hashtable] -and $Item['type']) {
-                        # Fail closed: array, non-string, or any element='Group' → restricted (B1: array cast joins with space)
-                        if ($Item['type'] -is [array]) {
-                            # Array type: check if any element -ieq 'Group' → deny
-                            foreach ($Element in $Item['type']) {
-                                if ([string]$Element -ieq 'Group') {
-                                    $HasGroupInAllowedTenants = $true
-                                    break
-                                }
-                            }
-                            if ($HasGroupInAllowedTenants) { break }
-                        }
-                        elseif ($Item['type'] -isnot [string]) {
-                            # Non-string, non-array (e.g., $true, number) → deny
+                        # Fail closed: array or non-string type → deny (B1: reject malformed data)
+                        if ($Item['type'] -isnot [string]) {
+                            # Non-string (including arrays, booleans, numbers) → deny
                             $HasGroupInAllowedTenants = $true
                             break
                         }
-                        else {
-                            # Single string: trim and check
-                            $TypeValue = [string]$Item['type']
-                            if ($TypeValue.Trim() -ieq 'Group') {
-                                $HasGroupInAllowedTenants = $true
-                                break
-                            }
+                        # Single string: trim and check
+                        $TypeValue = [string]$Item['type']
+                        if ($TypeValue.Trim() -ieq 'Group') {
+                            $HasGroupInAllowedTenants = $true
+                            break
                         }
                     }
                 }

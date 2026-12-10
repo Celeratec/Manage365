@@ -4825,6 +4825,231 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
         }
 
+        # Dispatcher-level array type tests (via New-CippCoreRequest like M10)
+        It 'Dispatcher: type=@($true) array role alone → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-array-bool') {
+                    return [pscustomobject]@{
+                        Role           = 'role-array-bool'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = @($true); value = 'Sales' })
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+                param($User)
+                $User.userRoles = @('editor', 'role-array-bool')
+                return $User
+            }
+            
+            $UserPrincipal = [pscustomobject]@{
+                identityProvider = 'aad'
+                userId           = 'user-oid'
+                userDetails      = 'user@example.com'
+                userRoles        = @('authenticated', 'anonymous')
+            }
+            $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
+            
+            $script:RealModuleExoCalls = @()
+            $Response = New-CippCoreRequest -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{
+                    'x-ms-client-principal-name' = 'user@example.com'
+                    'x-ms-client-principal'      = $EncodedPrincipal
+                }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+
+        It 'Dispatcher: type=@($true) array mixed with literal-tenant → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-array-bool-mixed') {
+                    return [pscustomobject]@{
+                        Role           = 'role-array-bool-mixed'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = @($true); value = 'Sales' }, 'tenant-b-id')
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+                param($User)
+                $User.userRoles = @('editor', 'role-array-bool-mixed')
+                return $User
+            }
+            
+            $UserPrincipal = [pscustomobject]@{
+                identityProvider = 'aad'
+                userId           = 'user-oid'
+                userDetails      = 'user@example.com'
+                userRoles        = @('authenticated', 'anonymous')
+            }
+            $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
+            
+            $script:RealModuleExoCalls = @()
+            $Response = New-CippCoreRequest -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{
+                    'x-ms-client-principal-name' = 'user@example.com'
+                    'x-ms-client-principal'      = $EncodedPrincipal
+                }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+
+        It 'Dispatcher: type=@(''x'',$true) mixed array role alone → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-array-mixed') {
+                    return [pscustomobject]@{
+                        Role           = 'role-array-mixed'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = @('x', $true); value = 'Sales' })
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+                param($User)
+                $User.userRoles = @('editor', 'role-array-mixed')
+                return $User
+            }
+            
+            $UserPrincipal = [pscustomobject]@{
+                identityProvider = 'aad'
+                userId           = 'user-oid'
+                userDetails      = 'user@example.com'
+                userRoles        = @('authenticated', 'anonymous')
+            }
+            $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
+            
+            $script:RealModuleExoCalls = @()
+            $Response = New-CippCoreRequest -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{
+                    'x-ms-client-principal-name' = 'user@example.com'
+                    'x-ms-client-principal'      = $EncodedPrincipal
+                }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+
+        It 'Dispatcher: type=@(''x'',$true) mixed array with literal-tenant → 403, 0 EXO calls' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPFeatureFlag { return @() }
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRoleIPRanges { return @('Any') }
+            Mock -ModuleName CIPPCore -CommandName Get-Tenants { return @([pscustomobject]@{ customerId = 'tenant-a-id'; defaultDomainName = 'tenant-a.onmicrosoft.com' }) }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'role-array-mixed-literal') {
+                    return [pscustomobject]@{
+                        Role           = 'role-array-mixed-literal'
+                        Permissions    = @('Exchange.SpamFilter.ReadWrite')
+                        AllowedTenants = @([pscustomobject]@{ type = @('x', $true); value = 'Sales' }, 'tenant-b-id')
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Test-CIPPAccessUserRole {
+                param($User)
+                $User.userRoles = @('editor', 'role-array-mixed-literal')
+                return $User
+            }
+            
+            $UserPrincipal = [pscustomobject]@{
+                identityProvider = 'aad'
+                userId           = 'user-oid'
+                userDetails      = 'user@example.com'
+                userRoles        = @('authenticated', 'anonymous')
+            }
+            $EncodedPrincipal = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($UserPrincipal | ConvertTo-Json -Compress)))
+            
+            $script:RealModuleExoCalls = @()
+            $Response = New-CippCoreRequest -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{
+                    'x-ms-client-principal-name' = 'user@example.com'
+                    'x-ms-client-principal'      = $EncodedPrincipal
+                }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            $Response.StatusCode | Should -Be 403
+            $script:RealModuleExoCalls.Count | Should -Be 0
+        }
+
         # S12: Dispatcher scope filtering (targeting tenant outside dispatcher scope)
         It 'S12: dispatcher scope tenant-a only, targeting tenant-b → 403, 0 EXO calls' {
             InModuleScope -ModuleName CIPPCore {
