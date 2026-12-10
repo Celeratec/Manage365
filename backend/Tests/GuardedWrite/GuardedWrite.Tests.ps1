@@ -4663,6 +4663,172 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
         }
     }  # Close Context 'Fail-closed mutant tests'
 
+    Context 'Mutation testing: surviving mutants' {
+        BeforeEach {
+            $script:RealModuleExoCalls = @()
+        }
+
+        # K5d: permission matching uses -eq not -match (ReadWriteX should not match ReadWrite)
+        It 'custom role with Exchange.SpamFilter.ReadWriteX does not grant Exchange.SpamFilter.ReadWrite permission' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'custom@example.com'
+                    Roles = @('custom-role')
+                }
+            }
+            
+            Mock -ModuleName CIPPCore -CommandName Get-CIPPRolePermissions {
+                param($RoleName)
+                if ($RoleName -eq 'custom-role') {
+                    return [pscustomobject]@{
+                        Role           = 'custom-role'
+                        Permissions    = @('Exchange.SpamFilter.ReadWriteExtra')  # Similar but not exact
+                        AllowedTenants = @('AllTenants')
+                        BlockedTenants = @()
+                    }
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'custom@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should be denied because ReadWriteExtra doesn't exactly match ReadWrite
+            $Response.StatusCode | Should -Be 403
+            $Response.Body.Results | Should -Match 'Exchange.SpamFilter.ReadWrite'
+            Should -Invoke -CommandName New-ExoRequest -ModuleName CIPPHTTP -Exactly 0
+        }
+
+        # E8b: "not found" error message maps to 404 status
+        It 'Exchange error with "not found" returns 404 status code' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+            }
+            
+            # Mock New-ExoRequest to throw "not found" exception during Set call
+            Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+                param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
+                if ($cmdlet -eq 'Get-HostedContentFilterPolicy' -and $cmdParams.Identity) {
+                    return [pscustomobject]@{ Identity = 'NonExistentPolicy'; MarkAsSpamSpfRecordHardFail = 'On' }
+                }
+                if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                    throw 'Policy not found in directory.'
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'NonExistentPolicy'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should return 404 because error message contains "not found"
+            $Response.StatusCode | Should -Be 404
+            $Response.Body.Status | Should -Be 'Failed'
+            $Response.Body.Results | Should -Match 'not found'
+        }
+
+        # E8c: "invalid" error message maps to 400 status
+        It 'Exchange error with "invalid" returns 400 status code' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+            }
+            
+            # Mock New-ExoRequest to throw "invalid" exception during Set call
+            Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+                param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
+                if ($cmdlet -eq 'Get-HostedContentFilterPolicy' -and $cmdParams.Identity) {
+                    return [pscustomobject]@{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'On' }
+                }
+                if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                    throw 'Invalid parameter value provided.'
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should return 400 because error message contains "invalid"
+            $Response.StatusCode | Should -Be 400
+            $Response.Body.Status | Should -Be 'Failed'
+            $Response.Body.Results | Should -Match 'Invalid'
+        }
+
+        # E8d: Exception.Response.StatusCode is extracted and used
+        It 'Exchange exception with Response.StatusCode uses that status code' {
+            InModuleScope -ModuleName CIPPCore {
+                $script:CippAccessUserContext = [pscustomobject]@{
+                    User  = 'admin@example.com'
+                    Roles = @('admin')
+                }
+            }
+            
+            # Mock New-ExoRequest to throw exception with Response.StatusCode
+            Mock -ModuleName CIPPHTTP -CommandName New-ExoRequest {
+                param($tenantid, $cmdlet, $cmdParams, $useSystemMailbox, $NoAuthCheck, $Anchor, $ErrorAction)
+                if ($cmdlet -eq 'Get-HostedContentFilterPolicy' -and $cmdParams.Identity) {
+                    return [pscustomobject]@{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'On' }
+                }
+                if ($cmdlet -eq 'Set-HostedContentFilterPolicy') {
+                    # Create exception with Response.StatusCode property
+                    $ex = [System.Net.WebException]::new('Service unavailable')
+                    $response = [pscustomobject]@{ StatusCode = [System.Net.HttpStatusCode]::ServiceUnavailable }
+                    $ex | Add-Member -NotePropertyName Response -NotePropertyValue $response -Force
+                    throw $ex
+                }
+                return $null
+            }
+            
+            $Response = Invoke-ExecExoAllowlistedCmdlet -Request @{
+                Params  = @{ CIPPEndpoint = 'ExecExoAllowlistedCmdlet' }
+                Headers = @{ 'x-ms-client-principal-name' = 'admin@example.com' }
+                Body    = @{
+                    tenantFilter = 'tenant-a-id'
+                    ticketNumber = '123456'
+                    dryRun       = $false
+                    Cmdlet       = 'Set-HostedContentFilterPolicy'
+                    Parameters   = @{ Identity = 'Default'; MarkAsSpamSpfRecordHardFail = 'Off' }
+                }
+            } -TriggerMetadata $null
+            
+            # Should return 503 from Exception.Response.StatusCode, not 500 default
+            $Response.StatusCode | Should -Be 503
+            $Response.Body.Status | Should -Be 'Failed'
+        }
+    }  # Close Context 'Mutation testing: surviving mutants'
+
     AfterAll {
         # Remove imported modules to prevent interference with other tests
         Remove-Module CIPPHTTP -ErrorAction SilentlyContinue -Force
