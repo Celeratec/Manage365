@@ -114,9 +114,11 @@ function Test-CippRequestScopedPermission {
                 $BaseRoleAllowed = $true
                 break
             }
-            # Wildcard matching: convert to regex
+            # Wildcard matching: split on *, escape parts, rejoin with .*
             if ($Include.Contains('*')) {
-                $Pattern = '^' + [regex]::Escape($Include).Replace('\*', '.*') + '$'
+                $Parts = $Include -split '\*', -1
+                $EscapedParts = $Parts | ForEach-Object { [regex]::Escape($_) }
+                $Pattern = '^' + ($EscapedParts -join '.*') + '$'
                 if ($RequiredPermission -match $Pattern) {
                     $BaseRoleAllowed = $true
                     break
@@ -130,7 +132,9 @@ function Test-CippRequestScopedPermission {
             }
             # Wildcard matching for exclude patterns
             if ($Exclude.Contains('*')) {
-                $Pattern = '^' + [regex]::Escape($Exclude).Replace('\*', '.*') + '$'
+                $Parts = $Exclude -split '\*', -1
+                $EscapedParts = $Parts | ForEach-Object { [regex]::Escape($_) }
+                $Pattern = '^' + ($EscapedParts -join '.*') + '$'
                 if ($RequiredPermission -match $Pattern) {
                     $BaseRoleAllowed = $false
                     break
