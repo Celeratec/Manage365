@@ -4884,7 +4884,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
@@ -4946,7 +4946,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
@@ -5008,7 +5008,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
@@ -5070,7 +5070,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
@@ -5132,7 +5132,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
@@ -5194,7 +5194,7 @@ Describe 'Real module integration: scoped permission check in CIPPCore' {
             } -TriggerMetadata $null
             
             $Response.StatusCode | Should -Be 403
-            $Response.Body | Should -Match 'blocked tenants or tenant groups'
+            $Response.Body.Results | Should -Match 'blocked tenants or tenant groups'
             $script:RealModuleExoCalls.Count | Should -Be 0
         }
 
