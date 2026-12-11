@@ -108,6 +108,17 @@ function Invoke-EditGroup {
     }
 
     if ($AddMembers) {
+        # Role-assignable groups grant directory roles via membership. Refuse adds for callers capped
+        # by a JIT Role Template so Edit Group cannot bypass Add-CIPPGroupMember / ExecJITAdmin.
+        if ([bool]$OrgGroup.isAssignableToRole) {
+            $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+            if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                $BlockedMsg = "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                $Results.Add("Error - $BlockedMsg")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                $AddMembers = @()
+            }
+        }
         foreach ($AddMemberItem in $AddMembers) {
             try {
                 # Add to group user action and edit group page sends in different formats, so we need to handle both

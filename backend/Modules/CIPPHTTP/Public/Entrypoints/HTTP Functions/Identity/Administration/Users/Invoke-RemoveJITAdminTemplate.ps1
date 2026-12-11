@@ -24,10 +24,19 @@ function Invoke-RemoveJITAdminTemplate {
         $Template = Get-CIPPAzDataTableEntity @Table -Filter $Filter
 
         if ($Template) {
-            Remove-CIPPAzDataTableEntity @Table -Entity $Template
-            $Result = "Successfully deleted JIT Admin Template with ID: $ID"
-            Write-LogMessage -headers $Headers -API $APIName -message $Result -Sev 'Info'
-            $StatusCode = [HttpStatusCode]::OK
+            $TemplateTenant = $null
+            try { $TemplateTenant = ($Template.JSON | ConvertFrom-Json -Depth 20).tenantFilter } catch { $TemplateTenant = $null }
+            $InScope = @([pscustomobject]@{ tenantFilter = $TemplateTenant } | Select-CippAllowedTenantData -TenantProperty 'tenantFilter')
+            if ($InScope.Count -eq 0) {
+                $Result = "Not authorised to delete JIT Admin Template '$ID' for tenant '$TemplateTenant'"
+                Write-LogMessage -headers $Headers -API $APIName -message $Result -Sev 'Alert'
+                $StatusCode = [HttpStatusCode]::Forbidden
+            } else {
+                Remove-CIPPAzDataTableEntity @Table -Entity $Template
+                $Result = "Successfully deleted JIT Admin Template with ID: $ID"
+                Write-LogMessage -headers $Headers -API $APIName -message $Result -Sev 'Info'
+                $StatusCode = [HttpStatusCode]::OK
+            }
         } else {
             $Result = "JIT Admin Template with ID $ID not found"
             Write-LogMessage -headers $Headers -API $APIName -message $Result -sev 'Warning'

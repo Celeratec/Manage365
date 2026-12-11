@@ -15,8 +15,25 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    # Tables that decide caller permissions or store forgeable principal blobs require superadmin.
-    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'allowedUsers', 'AccessIPRanges', 'CustomRoles', 'DevSecrets', 'ApiClients', 'ScheduledTasks', 'JITAdminRequests', 'AppPermissions')
+    # Non-superadmins may only restore an explicit allow-list of operational tables. Everything else
+    # (roles, API clients, scheduled tasks, tenant groups, scheduler config, etc.) is default-deny.
+    $AllowedTablesForNonSuperAdmin = @(
+        'CippReplacemap'
+        'CustomPowershellScripts'
+        'CustomData'
+        'Config'
+        'CommunityRepos'
+        'Domains'
+        'GraphPresets'
+        'GDAPRoles'
+        'GDAPRoleTemplates'
+        'ExcludedLicenses'
+        'templates'
+        'standards'
+        'WebhookRules'
+        'TenantProperties'
+        'Tenants'
+    )
     $RestrictedTemplatePartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
 
     # Resolve the calling user's roles, including Entra group-based roles
@@ -65,8 +82,8 @@ function Invoke-ExecRestoreBackup {
                     if ($_.table -eq 'Config' -and $_.PartitionKey -eq 'OffloadFunctions') {
                         return
                     }
-                    if ($RestrictedTables -contains $_.table -and -not $IsSuperAdmin) {
-                        Write-Information "Skipping restricted table '$($_.table)' - user does not have superadmin rights"
+                    if (-not $IsSuperAdmin -and $AllowedTablesForNonSuperAdmin -notcontains $_.table) {
+                        Write-Information "Skipping table '$($_.table)' - not on the non-superadmin restore allow-list"
                         return
                     }
                     # Policy partitions in the shared templates table require superadmin.
@@ -103,8 +120,8 @@ function Invoke-ExecRestoreBackup {
                 if ($line.table -eq 'Config' -and $line.PartitionKey -eq 'OffloadFunctions') {
                     continue
                 }
-                if ($RestrictedTables -contains $line.table -and -not $IsSuperAdmin) {
-                    Write-Information "Skipping restricted table '$($line.table)' - user does not have superadmin rights"
+                if (-not $IsSuperAdmin -and $AllowedTablesForNonSuperAdmin -notcontains $line.table) {
+                    Write-Information "Skipping table '$($line.table)' - not on the non-superadmin restore allow-list"
                     continue
                 }
                 if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $line.PartitionKey -in $RestrictedTemplatePartitions) {

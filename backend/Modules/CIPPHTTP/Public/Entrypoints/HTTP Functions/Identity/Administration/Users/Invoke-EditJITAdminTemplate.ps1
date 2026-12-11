@@ -50,6 +50,15 @@ function Invoke-EditJITAdminTemplate {
         # Parse existing template data
         $ExistingData = $ExistingTemplate.JSON | ConvertFrom-Json -Depth 20
 
+        # Tenant-scoped callers may only edit templates for tenants they can reach.
+        $ExistingTenant = $ExistingData.tenantFilter
+        $ExistingInScope = @([pscustomobject]@{ tenantFilter = $ExistingTenant } | Select-CippAllowedTenantData -TenantProperty 'tenantFilter')
+        $TargetInScope = @([pscustomobject]@{ tenantFilter = $TenantFilter } | Select-CippAllowedTenantData -TenantProperty 'tenantFilter')
+        if ($ExistingInScope.Count -eq 0 -or $TargetInScope.Count -eq 0) {
+            $FailCode = [HttpStatusCode]::Forbidden
+            throw "Not authorised to edit JIT Admin Template '$GUID' for tenant '$ExistingTenant' → '$TenantFilter'"
+        }
+
         # Check if template name is unique (excluding current template)
         $AllTemplates = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'JITAdminTemplate'"
         $DuplicateName = $AllTemplates | Where-Object { $_.RowKey -ne $GUID } | ForEach-Object {

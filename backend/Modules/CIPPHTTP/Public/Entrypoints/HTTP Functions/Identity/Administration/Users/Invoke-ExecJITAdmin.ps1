@@ -207,16 +207,39 @@ function Invoke-ExecJITAdmin {
         $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter -GroupOrTapElevation:($RequestedGroups.Count -gt 0 -or $TapForExistingUser)
         if ($ApprovalRequirement) {
             $CallingUser = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
+            # Approver-facing names must come from the ids being granted, not requester-supplied labels.
+            $RoleNameById = @{}
+            foreach ($Entry in @(Get-CIPPPrivilegedRoleTemplateIds -WithNames)) { $RoleNameById[$Entry.Id] = $Entry.DisplayName }
+            $ResolvedRoleNames = @(foreach ($RoleId in $RequestedRoles) {
+                    $Resolved = $RoleNameById[$RoleId]
+                    if (-not $Resolved) {
+                        try {
+                            $Resolved = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions/$RoleId`?`$select=id,displayName" -tenantid $TenantFilter).displayName
+                        } catch { $Resolved = $null }
+                    }
+                    if ($Resolved) { "$Resolved ($RoleId)" } else { [string]$RoleId }
+                }) -join ', '
+            $ResolvedGroupNames = @(foreach ($GroupId in $RequestedGroups) {
+                    try {
+                        $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,displayName" -tenantid $TenantFilter
+                        if ($GroupMeta.displayName) { "$($GroupMeta.displayName) ($GroupId)" } else { [string]$GroupId }
+                    } catch { [string]$GroupId }
+                }) -join ', '
+            $ResolvedTargetUser = if ($UserAction -eq 'create') {
+                '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain)
+            } else {
+                [string]($Request.Body.existingUser.value)
+            }
             $ApprovalRow = @{
                 PartitionKey      = 'JITAdminRequest'
                 RowKey            = [string][guid]::NewGuid()
                 State             = 'Pending'
                 Tenant            = [string]$TenantFilter
-                TargetUser        = [string]$(if ($UserAction -eq 'create') { '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain) } else { $Request.Body.existingUser.label ?? $Request.Body.existingUser.value })
+                TargetUser        = $ResolvedTargetUser
                 RoleIds           = [string](ConvertTo-Json -InputObject $RequestedRoles -Compress)
-                RoleNames         = [string](@($Request.Body.AdminRoles | ForEach-Object { $_.label ?? $_.value }) -join ', ')
+                RoleNames         = [string]$ResolvedRoleNames
                 GroupIds          = [string](ConvertTo-Json -InputObject $RequestedGroups -Compress)
-                GroupNames        = [string](@($Request.Body.GroupMemberships | ForEach-Object { $_.label ?? $_.value }) -join ', ')
+                GroupNames        = [string]$ResolvedGroupNames
                 Reason            = [string]$Request.Body.Reason
                 StartDate         = [string]$Request.Body.StartDate
                 EndDate           = [string]$Request.Body.EndDate
@@ -430,7 +453,12 @@ function Invoke-ExecJITAdmin {
     } catch {
         Write-Information "Could not read the JIT Admin caller: $($_.Exception.Message)"
     }
-    $RoleNames = @($Request.Body.AdminRoles | ForEach-Object { $_.label ?? $_.value } | Where-Object { $_ }) -join ', '
+    $RoleNameById = @{}
+    foreach ($Entry in @(Get-CIPPPrivilegedRoleTemplateIds -WithNames)) { $RoleNameById[$Entry.Id] = $Entry.DisplayName }
+    $RoleNames = @(foreach ($RoleId in @($Request.Body.AdminRoles.value | Where-Object { $_ })) {
+            $Resolved = $RoleNameById[$RoleId]
+            if ($Resolved) { "$Resolved ($RoleId)" } else { [string]$RoleId }
+        }) -join ', '
     $AssignmentLog = @{
         Tenant = [string]$TenantFilter
         User   = [string]$Username

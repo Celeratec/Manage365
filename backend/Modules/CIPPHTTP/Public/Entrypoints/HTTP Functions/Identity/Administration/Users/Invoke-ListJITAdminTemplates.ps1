@@ -57,6 +57,10 @@ function Invoke-ListJITAdminTemplates {
         }
     }
 
+    # Narrow to tenants the caller may see. AllTenants rows are kept only for unrestricted callers
+    # (Select-CippAllowedTenantData drops them when a tenant scope is set).
+    $Templates = @($Templates | Select-CippAllowedTenantData -TenantProperty 'tenantFilter')
+
     # Sort by template name
     $Templates = $Templates | Sort-Object -Property templateName
 
