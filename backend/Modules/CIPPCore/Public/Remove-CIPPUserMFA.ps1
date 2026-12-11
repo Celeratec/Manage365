@@ -36,6 +36,16 @@ function Remove-CIPPUserMFA {
         $APIName = 'Remove MFA Methods'
     )
 
+    # MFA reset unlocks credential takeover of the target account. When the HTTP caller is
+    # identified, refuse for JIT-restricted / unresolved principals. Headerless scheduled
+    # jobs (offboarding) keep working without this check.
+    if ($Headers) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+            throw 'MFA reset is not permitted for callers restricted by a JIT Role Template.'
+        }
+    }
+
     # Guest UPNs contain '#EXT#'; unencoded, the '#' starts a URI fragment and truncates the Graph path.
     $EncodedUser = [System.Uri]::EscapeDataString($UserPrincipalName)
 

@@ -43,6 +43,22 @@ function Invoke-ExecRoleAssignment {
     } else {
         @($Request.Body.roles)
     }
+    # Role template ids are pasted into Graph OData URLs. Reject anything that is not a GUID so
+    # path-injection cannot retarget the call past the allow-list comparison.
+    $InvalidRoles = [System.Collections.Generic.List[string]]::new()
+    foreach ($RoleCandidate in @($Roles)) {
+        if (-not $RoleCandidate) { continue }
+        $ParsedRoleId = [guid]::Empty
+        if (-not [guid]::TryParse([string]$RoleCandidate, [ref]$ParsedRoleId)) {
+            $InvalidRoles.Add([string]$RoleCandidate)
+        }
+    }
+    if ($InvalidRoles.Count -gt 0) {
+        return [HttpResponseContext]@{
+            StatusCode = [HttpStatusCode]::BadRequest
+            Body       = @{ 'Results' = @("Role id(s) must be GUIDs: $($InvalidRoles -join ', ')") }
+        }
+    }
 
     $RoleLabels = if ($Request.Body.roles.label) {
         $Request.Body.roles | ForEach-Object { $_.label }

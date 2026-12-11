@@ -70,11 +70,14 @@ function Set-CIPPCopyGroupMembers {
         $Skipped.Add("Already a member of $($AlreadyMember.Count) $($Plural), left unchanged: $($AlreadyMember -join ', ').")
     }
 
-    # Role-assignable groups grant directory roles via membership. Restricted callers must not
-    # inherit that elevation through a copy-from path that posts to members/$ref directly.
-    if ($Headers -and $Memberships.Count -gt 0) {
-        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-        $CallerRestricted = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+    # Role-assignable groups grant directory roles via membership. Restricted or unidentified
+    # callers must not inherit that elevation through a copy-from path that posts to members/$ref.
+    if ($Memberships.Count -gt 0) {
+        $CallerRestricted = $true
+        if ($Headers) {
+            $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+            $CallerRestricted = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+        }
         if ($CallerRestricted) {
             $Filtered = [System.Collections.Generic.List[object]]::new()
             foreach ($Group in $Memberships) {
@@ -83,12 +86,12 @@ function Set-CIPPCopyGroupMembers {
                     $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$($Group.id)?`$select=id,isAssignableToRole" -tenantid $TenantFilter
                     $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
                 } catch {
-                    # Fail closed for restricted callers when the role-assignable flag cannot be read.
+                    # Fail closed when the role-assignable flag cannot be read.
                     $RoleAssignable = $true
                 }
                 if ($RoleAssignable) {
                     $GroupLabel = if ([string]::IsNullOrWhiteSpace($Group.displayName)) { $Group.id } else { $Group.displayName }
-                    $Skipped.Add("Skipped $($GroupLabel): role-assignable group blocked for JIT-restricted caller.")
+                    $Skipped.Add("Skipped $($GroupLabel): role-assignable group blocked for JIT-restricted or unidentified caller.")
                 } else {
                     $Filtered.Add($Group)
                 }

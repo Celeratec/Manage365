@@ -230,6 +230,11 @@ function Invoke-ExecJITAdmin {
             } else {
                 [string]($Request.Body.existingUser.value)
             }
+            # ExpireAction is what runs after the window; only the known enum values are recorded.
+            $ExpireActionValue = [string]($Request.Body.ExpireAction.value ?? $Request.Body.ExpireAction)
+            if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndDisable')) {
+                $ExpireActionValue = 'RemoveRoles'
+            }
             $ApprovalRow = @{
                 PartitionKey      = 'JITAdminRequest'
                 RowKey            = [string][guid]::NewGuid()
@@ -240,6 +245,7 @@ function Invoke-ExecJITAdmin {
                 RoleNames         = [string]$ResolvedRoleNames
                 GroupIds          = [string](ConvertTo-Json -InputObject $RequestedGroups -Compress)
                 GroupNames        = [string]$ResolvedGroupNames
+                ExpireAction      = [string]$ExpireActionValue
                 Reason            = [string]$Request.Body.Reason
                 StartDate         = [string]$Request.Body.StartDate
                 EndDate           = [string]$Request.Body.EndDate

@@ -40,21 +40,26 @@ function Add-CIPPGroupMember {
         $Group = Get-CIPPGroupType -GroupId $GroupId -TenantFilter $TenantFilter -FallbackGroupType $GroupType
         $GroupName = $Group.DisplayName
 
-        # Role-assignable groups grant directory roles via membership. When the caller is capped by
-        # a JIT Role Template, refuse the add here so Edit User / Edit Group / Add User cannot
-        # bypass the ExecJITAdmin / Set-CIPPUserJITAdmin gates.
-        if ($Headers -and $GroupId) {
+        # Role-assignable groups grant directory roles via membership. Refuse the add for
+        # template-restricted callers, and fail closed when identity headers are missing
+        # (scheduled tasks) or the group's role-assignable flag cannot be read.
+        if ($GroupId) {
             $RoleAssignable = $false
             try {
                 $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,isAssignableToRole" -tenantid $TenantFilter
                 $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
             } catch {
                 Write-Warning "Add-CIPPGroupMember: could not read isAssignableToRole for '$GroupId': $($_.Exception.Message)"
+                $RoleAssignable = $true
             }
             if ($RoleAssignable) {
-                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-                if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
-                    $Message = "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                $MustRefuse = $true
+                if ($Headers) {
+                    $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                    $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+                }
+                if ($MustRefuse) {
+                    $Message = "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
                     Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
                     throw $Message
                 }

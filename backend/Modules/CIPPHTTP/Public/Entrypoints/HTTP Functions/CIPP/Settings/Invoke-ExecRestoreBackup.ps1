@@ -15,13 +15,12 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    # Non-superadmins may only restore an explicit allow-list of operational tables. Everything else
-    # (roles, API clients, scheduled tasks, tenant groups, scheduler config, etc.) is default-deny.
+    # Non-superadmins may only restore an explicit allow-list of operational tables. Config,
+    # Tenants, TenantProperties and auth/policy tables stay superadmin-only (default-deny).
     $AllowedTablesForNonSuperAdmin = @(
         'CippReplacemap'
         'CustomPowershellScripts'
         'CustomData'
-        'Config'
         'CommunityRepos'
         'Domains'
         'GraphPresets'
@@ -31,10 +30,29 @@ function Invoke-ExecRestoreBackup {
         'templates'
         'standards'
         'WebhookRules'
-        'TenantProperties'
-        'Tenants'
     )
-    $RestrictedTemplatePartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
+    # Only these templates partitions may be restored by non-superadmins; policy partitions
+    # (JIT/PIM/standards/app-approval/Intune) have dedicated writers.
+    $AllowedTemplatePartitionsForNonSuperAdmin = @(
+        'CATemplate'
+        'TransportTemplate'
+        'ExConnectorTemplate'
+        'GroupTemplate'
+        'AppTemplate'
+        'ContactTemplate'
+        'SharePointTemplate'
+        'AssignmentFilterTemplate'
+        'IntuneReusableSettingTemplate'
+        'DlpCompliancePolicyTemplate'
+        'RetentionCompliancePolicyTemplate'
+        'SensitivityLabelTemplate'
+        'SensitiveInfoTypeTemplate'
+        'UserDefaultTemplate'
+        'ReportBuilderTemplate'
+        'BaselineTemplate'
+        'CustomTest'
+        'Other'
+    )
 
     # Resolve the calling user's roles, including Entra group-based roles
     $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
@@ -86,9 +104,8 @@ function Invoke-ExecRestoreBackup {
                         Write-Information "Skipping table '$($_.table)' - not on the non-superadmin restore allow-list"
                         return
                     }
-                    # Policy partitions in the shared templates table require superadmin.
-                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $_.PartitionKey -in $RestrictedTemplatePartitions) {
-                        Write-Information "Skipping restricted template partition '$($_.PartitionKey)' row '$($_.RowKey)' - user does not have superadmin rights"
+                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $AllowedTemplatePartitionsForNonSuperAdmin -notcontains $_.PartitionKey) {
+                        Write-Information "Skipping template partition '$($_.PartitionKey)' - not on the non-superadmin restore allow-list"
                         return
                     }
                     $Table = Get-CippTable -tablename $_.table
@@ -124,8 +141,8 @@ function Invoke-ExecRestoreBackup {
                     Write-Information "Skipping table '$($line.table)' - not on the non-superadmin restore allow-list"
                     continue
                 }
-                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $line.PartitionKey -in $RestrictedTemplatePartitions) {
-                    Write-Information "Skipping restricted template partition '$($line.PartitionKey)' row '$($line.RowKey)' - user does not have superadmin rights"
+                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $AllowedTemplatePartitionsForNonSuperAdmin -notcontains $line.PartitionKey) {
+                    Write-Information "Skipping template partition '$($line.PartitionKey)' - not on the non-superadmin restore allow-list"
                     continue
                 }
                 $Table = Get-CippTable -tablename $line.table

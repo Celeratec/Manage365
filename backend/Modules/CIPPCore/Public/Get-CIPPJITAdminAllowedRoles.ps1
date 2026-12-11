@@ -95,6 +95,11 @@ function Get-CIPPJITAdminAllowedRoles {
         if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
             $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
             if (-not $CallingUser.userRoles) { return $Denied }
+            # Test-CIPPAccessUserRole returns the EasyAuth placeholder pair when group lookup fails.
+            # That pair is truthy but not a real role set — treat it as unresolved.
+            if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
+                return $Denied
+            }
         }
     }
 

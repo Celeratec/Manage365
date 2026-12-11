@@ -15,6 +15,9 @@ function Invoke-ExecEditTemplate {
         $guid = $request.Body.id ? $request.Body.id : $request.Body.GUID
         $JSON = ConvertTo-Json -Compress -Depth 100 -InputObject ($request.Body | Select-Object * -ExcludeProperty GUID, source, isSynced, package)
         $Type = $request.Query.Type ?? $Request.Body.Type
+        if ($Type -isnot [string] -or [string]::IsNullOrWhiteSpace($Type)) {
+            throw [System.ArgumentException]::new("Type must be a single non-empty string (arrays are not accepted).")
+        }
 
         if ($Type -eq 'IntuneTemplate') {
             Write-Host 'Intune Template'
@@ -75,10 +78,29 @@ function Invoke-ExecEditTemplate {
             }
             Set-CIPPIntuneTemplate @IntuneTemplate
         } else {
-            # Policy partitions must not be rewritten via this generic editor (CIPP.Core.ReadWrite).
-            # JIT Role Templates are SuperAdmin-only; standards/app-approval rows have dedicated writers.
-            $PolicyPartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
-            if ($Type -in $PolicyPartitions) {
+            # Only the template types this generic editor is meant to save may be written here.
+            # Unknown or policy partitions (JIT/PIM/standards/app-approval) use dedicated writers.
+            $EditablePartitions = @(
+                'CATemplate'
+                'TransportTemplate'
+                'ExConnectorTemplate'
+                'GroupTemplate'
+                'AppTemplate'
+                'ContactTemplate'
+                'SharePointTemplate'
+                'AssignmentFilterTemplate'
+                'IntuneReusableSettingTemplate'
+                'DlpCompliancePolicyTemplate'
+                'RetentionCompliancePolicyTemplate'
+                'SensitivityLabelTemplate'
+                'SensitiveInfoTypeTemplate'
+                'UserDefaultTemplate'
+                'ReportBuilderTemplate'
+                'BaselineTemplate'
+                'CustomTest'
+                'Other'
+            )
+            if ($Type -notin $EditablePartitions) {
                 throw [System.UnauthorizedAccessException]::new("PartitionKey '$Type' cannot be edited through ExecEditTemplate. Use the dedicated management endpoint.")
             }
             $Entity = @{
