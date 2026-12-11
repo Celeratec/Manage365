@@ -31,12 +31,12 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Pinned to the patched 22.x release (CVE-2026-111497). dependency_scan
+      # Pinned to the Dec 9, 2026 Node.js security release (22.24.0). dependency_scan
       # reads engines from package.json; this job pins explicitly for reproducibility.
-      - name: Use Node.js 22.23.4
+      - name: Use Node.js 22.24.0
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '22.23.4'
+          node-version: '22.24.0'
           cache: 'yarn'
           cache-dependency-path: frontend/yarn.lock
       - name: Install dependencies
@@ -67,11 +67,11 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # Same patched pin as the unit job (CVE-2026-111497).
-      - name: Use Node.js 22.23.4
+      # Same security pin as the unit job (Node.js 22.24.0).
+      - name: Use Node.js 22.24.0
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '22.23.4'
+          node-version: '22.24.0'
           cache: 'yarn'
           cache-dependency-path: frontend/yarn.lock
       - name: Install dependencies

@@ -135,7 +135,7 @@ Adds eMudhra intermediate CA compromise audit runbook and read-only trust-store 
 
 ## Release 6.1.22 (October 2026)
 
-Pins build-time Node.js to **22.23.4** (CVE-2026-111497) across engines, Docker frontend stages, dev compose, CI, and `.nvmrc`. CIPP baseline stays **11.2.1**.
+Pins build-time Node.js to **22.24.0** (Dec 9, 2026 Node.js security release; ticket #3285011) across engines, Docker frontend stages, dev compose, CI, and `.nvmrc`. CIPP baseline stays **11.2.1**.
 
 ## Release 6.1.21 (October 2026)
 
