@@ -21,6 +21,11 @@ function Assert-CIPPJITCredentialWriteAllowed {
         [string]$Action = 'Credential write'
     )
 
+    # Trusted automation (BEC Alert Engine) passes a string sentinel, not EasyAuth headers.
+    if ($Headers -is [string] -and $Headers -eq 'Alert Engine') {
+        return
+    }
+
     # Fail closed without caller identity — including scheduled tasks that dropped the principal.
     # API clients authenticate via GUID principal-name without an x-ms-client-principal blob.
     $ApiClientGuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'

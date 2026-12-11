@@ -10333,7 +10333,8 @@
                     "description": "Only process sendCopies if it was explicitly sent"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Role-assignable groups grant directory roles via membership. Refuse adds for callers capped by a JIT Role Template so Edit Group cannot bypass Add-CIPPGroupMember / ExecJITAdmin."
                   },
                   "tenantId": {
                     "type": "string"
@@ -13473,7 +13474,8 @@
                     "type": "string"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Privileged groups (role-assignable or AccessRoleGroups) — same gate as Add-CIPPGroupMember."
                   },
                   "usageLocation": {
                     "$ref": "#/components/schemas/LabelValue"
