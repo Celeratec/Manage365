@@ -128,3 +128,56 @@ Describe 'Push-ExecScheduledCommand tenant-parameter coercion' {
         }
     }
 }
+
+Describe 'Push-ExecScheduledCommand refuses to run the scheduler engine as a task' {
+    BeforeAll {
+        $script:RealBlocklist = & {
+            . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Tools/Get-CIPPSchedulerBlockedCommands.ps1')
+            Get-CIPPSchedulerBlockedCommands
+        }
+    }
+    BeforeEach {
+        Mock -CommandName Set-CippScheduledTaskContext -MockWith { }
+        Mock -CommandName Set-CippUserAgentContext -MockWith { }
+        Mock -CommandName Get-CippTable -MockWith { @{ Context = 'stub' } }
+        Mock -CommandName Update-AzDataTableEntity -MockWith { }
+        Mock -CommandName Get-Tenants -MockWith { [pscustomobject]@{ customerId = 'cust-authorized' } }
+        Mock -CommandName Write-LogMessage -MockWith { }
+        Mock -CommandName Get-CIPPSchedulerBlockedCommands -MockWith { $script:RealBlocklist }
+        Mock -CommandName Get-AzDataTableEntity -MockWith {
+            [pscustomobject]@{ PartitionKey = 'ScheduledTask'; RowKey = 'task-1'; TaskState = 'Running' }
+        }
+        Mock -CommandName Get-Command -MockWith {
+            [pscustomobject]@{ Name = 'Push-ExecScheduledCommand'; Module = 'CIPPActivityTriggers'; Parameters = @{ Item = [pscustomobject]@{ Name = 'Item' } } }
+        } -ParameterFilter { $Name -like '*Push-ExecScheduledCommand' }
+    }
+
+    It 'blocks <RequestedName> carrying a nested Item' -ForEach @(
+        @{ RequestedName = 'Push-ExecScheduledCommand' }
+        @{ RequestedName = 'CIPPActivityTriggers\Push-ExecScheduledCommand' }
+    ) {
+        $Item = [pscustomobject]@{
+            Command    = $RequestedName
+            TaskInfo   = [pscustomobject]@{ PartitionKey = 'ScheduledTask'; RowKey = 'task-1'; Name = 'Nested'; Tenant = 'authorized.onmicrosoft.com'; Recurrence = '0' }
+            Parameters = @{
+                Item = @{
+                    Command    = 'Set-CIPPUserJITAdmin'
+                    TaskInfo   = @{ PartitionKey = 'ScheduledTask'; RowKey = 'victim-task'; Tenant = 'victim.onmicrosoft.com' }
+                    Parameters = @{ TenantFilter = 'victim.onmicrosoft.com'; Headers = @{ 'x-ms-client-principal' = 'forged' } }
+                }
+            }
+        }
+
+        Push-ExecScheduledCommand -Item $Item
+
+        Should -Invoke -CommandName Update-AzDataTableEntity -ParameterFilter {
+            $Entity.TaskState -eq 'Failed' -and $Entity.Results -like '*not permitted to run as a scheduled task*'
+        }
+        Should -Invoke -CommandName Set-CippScheduledTaskContext -Times 1 -Exactly
+    }
+
+    It 'lists the scheduler engine in the blocklist' {
+        $script:RealBlocklist | Should -Contain 'Push-ExecScheduledCommand'
+        $script:RealBlocklist | Should -Contain 'Start-UserTasksOrchestrator'
+    }
+}

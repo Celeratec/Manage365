@@ -132,5 +132,10 @@ function Get-CIPPSchedulerBlockedCommands {
         'Set-CippQueueTask'
         'Update-CippQueueEntry'
         'Add-CIPPScheduledTask'
+
+        # Scheduler engine - a nested Item would supply its own task id, tenant and caller Headers,
+        # sidestepping the outer task's tenant coercion and creating-principal check
+        'Push-ExecScheduledCommand'
+        'Start-UserTasksOrchestrator'
     )
 }

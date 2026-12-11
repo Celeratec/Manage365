@@ -101,10 +101,24 @@ function Set-CIPPUserJITAdmin {
         if (-not $Refusal -and $AllowedRoles.Restricted) {
             # A capped operator may only delete/disable an account that holds no directory role
             # outside their JIT Role Template (e.g. the JIT account they created), never a wider admin.
+            # PIM-eligible and PIM-active assignments count as held: an eligible Global Administrator
+            # has no directoryRole membership until activation.
             try {
                 $EncodedTarget = [System.Uri]::EscapeDataString([string]$User.UserPrincipalName)
                 $HeldRoles = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$EncodedTarget/transitiveMemberOf/microsoft.graph.directoryRole?`$select=roleTemplateId" -tenantid $TenantFilter -ErrorAction Stop)
-                $ForbiddenHeld = @($HeldRoles.roleTemplateId | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
+                $TargetObjectId = [guid]::Empty
+                if (-not [guid]::TryParse([string](New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$EncodedTarget`?`$select=id" -tenantid $TenantFilter -ErrorAction Stop).id, [ref]$TargetObjectId)) {
+                    throw 'target object id could not be resolved'
+                }
+                $PimRoleIds = foreach ($PimCollection in @('roleAssignmentScheduleInstances', 'roleEligibilityScheduleInstances')) {
+                    try {
+                        (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/roleManagement/directory/$PimCollection`?`$filter=principalId eq '$($TargetObjectId.ToString('D'))'&`$select=roleDefinitionId" -tenantid $TenantFilter -AsApp $true -ErrorAction Stop).roleDefinitionId
+                    } catch {
+                        # Without an Entra ID P2 / Governance licence there are no PIM schedules to activate.
+                        if ($_.Exception.Message -notmatch 'AadPremiumLicenseRequired|Entra ID P2|Premium P2') { throw }
+                    }
+                }
+                $ForbiddenHeld = @(@($HeldRoles.roleTemplateId) + @($PimRoleIds) | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ } | Sort-Object -Unique)
                 if ($ForbiddenHeld.Count -gt 0) {
                     $Refusal = "target holds directory role(s) outside the caller's JIT Role Template ($($ForbiddenHeld -join ', '))"
                 }

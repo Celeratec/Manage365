@@ -35,7 +35,12 @@ function Invoke-PatchUser {
         # Same credential-write refusal as Set-CIPPUser / Set-CIPPResetPassword for JIT-template-capped callers.
         $CredentialProperties = @('passwordProfile', 'passwordPolicies')
         $CredentialWriteRefusal = $null
-        if (@($Users | Where-Object { @($_.PSObject.Properties.Name | Where-Object { $CredentialProperties -contains $_ }).Count -gt 0 }).Count -gt 0) {
+        # Request bodies can arrive as Hashtables, whose keys PSObject.Properties does not list.
+        $UsersWithCredentialWrites = @($Users | Where-Object {
+                $PropertyNames = if ($_ -is [System.Collections.IDictionary]) { @($_.Keys) } else { @($_.PSObject.Properties.Name) }
+                @($PropertyNames | Where-Object { $CredentialProperties -contains $_ }).Count -gt 0
+            })
+        if ($UsersWithCredentialWrites.Count -gt 0) {
             try {
                 Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password change'
             } catch {

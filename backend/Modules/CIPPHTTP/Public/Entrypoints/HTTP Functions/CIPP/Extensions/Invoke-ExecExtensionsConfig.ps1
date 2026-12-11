@@ -48,6 +48,18 @@ function Invoke-ExecExtensionsConfig {
             $Body.Hudu.NextSync = ''
         }
 
+        # Each top-level key that carries a new APIKey becomes the Key Vault secret name, so only known
+        # extension names may be written; anything else could overwrite RefreshToken, ApplicationSecret,
+        # SAM certificate or per-tenant refresh-token secrets.
+        $AllowedExtensionSecretNames = @('Sherweb', 'Pax8', 'Gradient', 'HaloPSA', 'NinjaOne', 'Hudu', 'PWPush', 'HIBP', 'CFZTNA', 'GitHub')
+        $RejectedSecretNames = @($Body.PSObject.Properties.Name | Where-Object {
+                $Body.$_.APIKey -and $Body.$_.APIKey -ne 'SentToKeyVault' -and $AllowedExtensionSecretNames -notcontains $_
+            })
+        if ($RejectedSecretNames.Count -gt 0) {
+            Write-LogMessage -headers $Headers -API $APIName -tenant 'Global' -message "Blocked extension API key write to non-extension secret name(s): $($RejectedSecretNames -join ', ')" -Sev 'Alert'
+            throw "API keys can only be stored for known extensions; refused: $($RejectedSecretNames -join ', ')"
+        }
+
         $Table = Get-CIPPTable -TableName Extensionsconfig
         foreach ($APIKey in $Body.PSObject.Properties.Name) {
             Write-Information "Working on $APIKey"

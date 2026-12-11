@@ -5,7 +5,7 @@ BeforeAll {
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
-    function New-GraphGetRequest { [CmdletBinding()] param($uri, $tenantid) }
+    function New-GraphGetRequest { [CmdletBinding()] param($uri, $tenantid, $AsApp) }
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/ConvertTo-CIPPODataFilterValue.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Get-CIPPHeaderPrincipalHash.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Set-CIPPUserJITAdmin.ps1')
@@ -79,6 +79,9 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
         BeforeEach {
             Mock Get-CIPPJITAdminApprovalRequirement { }
             $script:Destroy = @{ TenantFilter = 'contoso.com'; User = @{ UserPrincipalName = 'admin@contoso.com' }; Action = 'DeleteUser'; Headers = $Headers }
+            $script:TargetId = '99999999-9999-9999-9999-999999999999'
+            Mock New-GraphGetRequest { @() }
+            Mock New-GraphGetRequest { [pscustomobject]@{ id = $script:TargetId } } -ParameterFilter { $uri -like '*/users/*?$select=id' }
         }
 
         It 'refuses <Action> without caller identity headers' -ForEach @(@{ Action = 'DeleteUser' }, @{ Action = 'DisableUser' }) {
@@ -93,8 +96,37 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
 
         It 'refuses a template-restricted caller when the target holds a role outside the template' {
             Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('11111111-2222-3333-4444-555555555555'); CanAssignDirectoryRoles = $true } }
-            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) } -ParameterFilter { $uri -like '*transitiveMemberOf*' }
             { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*outside the caller''s JIT Role Template*'
+        }
+
+        It 'refuses a template-restricted caller when the target is PIM-<Kind> for a role outside the template' -ForEach @(
+            @{ Kind = 'eligible'; Collection = 'roleEligibilityScheduleInstances' }
+            @{ Kind = 'active'; Collection = 'roleAssignmentScheduleInstances' }
+        ) {
+            $GlobalAdmin = '62e90394-69f5-4237-9190-012177145e10'
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('11111111-2222-3333-4444-555555555555'); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleDefinitionId = $GlobalAdmin }) } -ParameterFilter { $uri -like "*/$Collection*" }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*outside the caller''s JIT Role Template*'
+            Should -Invoke New-GraphGetRequest -ParameterFilter { $uri -like "*/$Collection*principalId eq '$($script:TargetId)'*" }
+        }
+
+        It 'refuses a template-restricted caller when PIM assignments cannot be read' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { throw 'Graph unavailable' } -ParameterFilter { $uri -like '*roleEligibilityScheduleInstances*' }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*could not be read*'
+        }
+
+        It 'refuses a template-restricted caller when the target object id cannot be resolved' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { [pscustomobject]@{ id = $null } } -ParameterFilter { $uri -like '*/users/*?$select=id' }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*could not be read*'
+        }
+
+        It 'treats a tenant without a PIM licence as having no PIM assignments' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { throw 'The tenant needs to have Microsoft Entra ID P2 or Microsoft Entra ID Governance license.' } -ParameterFilter { $uri -like '*roleManagement/directory/*' }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Not -Throw
         }
 
         It 'refuses a template-restricted caller when the target roles cannot be read' {
@@ -105,7 +137,8 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
 
         It 'allows a template-restricted caller to remove an account holding only template roles' {
             Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
-            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) } -ParameterFilter { $uri -like '*transitiveMemberOf*' }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleDefinitionId = $Role }) } -ParameterFilter { $uri -like '*roleEligibilityScheduleInstances*' }
             { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Not -Throw
         }
 

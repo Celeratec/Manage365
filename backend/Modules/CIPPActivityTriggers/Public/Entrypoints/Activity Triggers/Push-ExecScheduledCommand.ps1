@@ -205,7 +205,9 @@ function Push-ExecScheduledCommand {
         Remove-Variable -Name ScheduledTaskId -Scope Script -ErrorAction SilentlyContinue
         return
     }
-    if ($Item.Command -in (Get-CIPPSchedulerBlockedCommands)) {
+    $BlockedCommands = Get-CIPPSchedulerBlockedCommands
+    # Get-Command also resolves module-qualified names, so check the resolved name as well.
+    if ($Item.Command -in $BlockedCommands -or ($Command.Name -and $Command.Name -in $BlockedCommands)) {
         $Results = "Task blocked: '$($Item.Command)' is not permitted to run as a scheduled task."
         $State = 'Failed'
         Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Blocked execution of restricted command '$($Item.Command)' in task $($task.Name)" -sev Warning
