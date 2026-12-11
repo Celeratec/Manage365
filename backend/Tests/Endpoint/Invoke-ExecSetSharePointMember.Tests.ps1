@@ -27,6 +27,9 @@ BeforeAll {
     function Remove-CIPPGroupMember { param($GroupType, $GroupID, $Member, $TenantFilter, $Headers) }
     function Resolve-CIPPSharePointRestContext { param($TenantFilter, $SiteUrl) }
     function Write-LogMessage { param($Headers, $API, $tenant, $message, $sev, $LogData) }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
 
     . $FunctionPath
     . $HelperPath
@@ -51,10 +54,27 @@ Describe 'Invoke-ExecSetSharePointMember' {
     BeforeEach {
         Mock -CommandName Get-CippException -MockWith { [pscustomobject]@{ NormalizedError = $Exception.Exception.Message } }
         Mock -CommandName Write-LogMessage -MockWith { }
+        Mock -CommandName Test-CIPPGroupMembershipElevationTarget -MockWith { $false }
+        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
+            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true }
+        }
+        Mock -CommandName Get-CIPPJITAdminApprovalRequirement -MockWith { $null }
         Mock -CommandName Resolve-CIPPSharePointRestContext -MockWith {
             [pscustomobject]@{ Scope = 'https://contoso.sharepoint.com/.default'; Headers = @{}; BaseUri = "$SiteUrl/_api" }
         }
-        Mock -CommandName New-GraphGetRequest -MockWith { [pscustomobject]@{ id = "id-of-$(($uri -split '/users/')[1] -replace '\?.*')" } }
+        Mock -CommandName New-GraphGetRequest -MockWith {
+            # Owners path GUID-validates the resolved user id before Graph POST.
+            if ($uri -like '*/users/*') {
+                $Key = [uri]::UnescapeDataString((($uri -split '/users/')[1] -replace '\?.*'))
+                $Id = switch -Wildcard ($Key) {
+                    'a@contoso.com' { 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; break }
+                    'b@contoso.com' { 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; break }
+                    default { 'cccccccc-cccc-cccc-cccc-cccccccccccc' }
+                }
+                return [pscustomobject]@{ id = $Id }
+            }
+            [pscustomobject]@{ id = "id-of-$(($uri -split '/users/')[1] -replace '\?.*')" }
+        }
         Mock -CommandName New-GraphPostRequest -MockWith {
             if ($uri -like '*/ensureuser') {
                 $Logon = ($body | ConvertFrom-Json).logonName
@@ -168,8 +188,8 @@ Describe 'Invoke-ExecSetSharePointMember' {
 
         $Response.StatusCode | Should -Be ([int][System.Net.HttpStatusCode]::OK)
         @($Response.Body.Results).Count | Should -Be 2
-        Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter { $uri -like '*/owners/$ref' -and $body -like '*id-of-a@contoso.com*' }
-        Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter { $uri -like '*/owners/$ref' -and $body -like '*id-of-b@contoso.com*' }
+        Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter { $uri -like '*/owners/$ref' -and $body -like '*aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa*' }
+        Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter { $uri -like '*/owners/$ref' -and $body -like '*bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb*' }
     }
 
     It 'still removes a single directly-added user from the role group picked in the removal dialog' {
