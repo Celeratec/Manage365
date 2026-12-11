@@ -106,8 +106,13 @@ function Get-CIPPJITAdminAllowedRoles {
     $DefaultRoles = @('superadmin', 'admin', 'editor', 'readonly', 'anonymous', 'authenticated')
     $CustomRoleNames = @($CallingUser.userRoles | Where-Object { $DefaultRoles -notcontains $_ })
 
-    # No custom role -> unrestricted (base roles have no template concept).
+    # No custom role -> unrestricted for interactive users (base roles have no template).
+    # API clients with only a base role (e.g. editor) must not become unrestricted — that would
+    # let a capped operator mint an editor client and grant Global Administrator.
     if ($CustomRoleNames.Count -eq 0) {
+        if ($IsApiClient) {
+            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @() }
+        }
         return $Unrestricted
     }
 

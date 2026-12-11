@@ -135,9 +135,33 @@ function Invoke-ExecJITAdmin {
     # for restricted callers — templates are role-id allow-lists and have no permitted-group set.
     $RequestedRoles = @($Request.Body.AdminRoles.value | Where-Object { $_ })
     $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
+
+    # Normalize userAction to a single string. An array such as [""] makes both -ne 'create' and
+    # -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass.
+    $UserActionRaw = $Request.Body.userAction
+    if ($UserActionRaw -is [System.Collections.IEnumerable] -and $UserActionRaw -isnot [string]) {
+        $UserActionValues = @($UserActionRaw | ForEach-Object { if ($null -ne $_.value) { "$($_.value)" } else { "$_" } } | Where-Object { $_ -ne '' })
+        if ($UserActionValues.Count -gt 1) {
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::BadRequest
+                    Body       = @{ 'Results' = @('userAction must be a single value: create or select.') }
+                })
+        }
+        $UserAction = if ($UserActionValues.Count -eq 1) { $UserActionValues[0] } else { '' }
+    } else {
+        $UserAction = if ($null -ne $UserActionRaw.value) { "$($UserActionRaw.value)" } else { "$UserActionRaw" }
+    }
+    # create = new user; existing/select = elevate an existing account; blank defaults to existing.
+    if ($UserAction -notin @('create', 'select', 'existing', '')) {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{ 'Results' = @("Unknown userAction '$UserAction'. Use create or existing.") }
+            })
+    }
+
     # A TAP for an existing account hands out that account's sign-in credential, so it needs the
     # same authorisation as a role grant — otherwise it can target a Global Administrator.
-    $TapForExistingUser = [bool]$Request.Body.UseTAP -and $Request.Body.userAction -ne 'create'
+    $TapForExistingUser = [bool]$Request.Body.UseTAP -and $UserAction -ne 'create'
     if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0 -or $TapForExistingUser) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
         if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
@@ -180,16 +204,15 @@ function Invoke-ExecJITAdmin {
     }
 
     if (-not $ApprovalRequestId) {
-        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter
+        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter -GroupOrTapElevation:($RequestedGroups.Count -gt 0 -or $TapForExistingUser)
         if ($ApprovalRequirement) {
             $CallingUser = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
-            $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
             $ApprovalRow = @{
                 PartitionKey      = 'JITAdminRequest'
                 RowKey            = [string][guid]::NewGuid()
                 State             = 'Pending'
                 Tenant            = [string]$TenantFilter
-                TargetUser        = [string]$(if ($Request.Body.userAction -eq 'create') { '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain) } else { $Request.Body.existingUser.label ?? $Request.Body.existingUser.value })
+                TargetUser        = [string]$(if ($UserAction -eq 'create') { '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain) } else { $Request.Body.existingUser.label ?? $Request.Body.existingUser.value })
                 RoleIds           = [string](ConvertTo-Json -InputObject $RequestedRoles -Compress)
                 RoleNames         = [string](@($Request.Body.AdminRoles | ForEach-Object { $_.label ?? $_.value }) -join ', ')
                 GroupIds          = [string](ConvertTo-Json -InputObject $RequestedGroups -Compress)
@@ -219,7 +242,7 @@ function Invoke-ExecJITAdmin {
         }
     }
 
-    if ($Request.Body.userAction -eq 'create') {
+    if ($UserAction -eq 'create') {
         $Domain = $Request.Body.Domain.value ? $Request.Body.Domain.value : $Request.Body.Domain
         $Username = "$($Request.Body.Username)@$($Domain)"
         Write-Information "Creating JIT Admin user: $($Request.Body.username)"
@@ -439,7 +462,7 @@ function Invoke-ExecJITAdmin {
     }
     if ($StartsLater) {
         Add-CIPPScheduledTask -Task $TaskBody -hidden $false
-        if ($Request.Body.userAction -ne 'create') {
+        if ($UserAction -ne 'create') {
             Set-CIPPUserJITAdminProperties -TenantFilter $TenantFilter -UserId $Request.Body.existingUser.value -Expiration $Expiration -StartDate $Start -Reason $Request.Body.Reason -CreatedBy (([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails)
         }
         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin enable task for $Username" -Sev 'Info'

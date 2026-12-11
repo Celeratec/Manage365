@@ -75,6 +75,12 @@ function Invoke-ExecEditTemplate {
             }
             Set-CIPPIntuneTemplate @IntuneTemplate
         } else {
+            # Policy partitions must not be rewritten via this generic editor (CIPP.Core.ReadWrite).
+            # JIT Role Templates are SuperAdmin-only; standards/app-approval rows have dedicated writers.
+            $PolicyPartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
+            if ($Type -in $PolicyPartitions) {
+                throw [System.UnauthorizedAccessException]::new("PartitionKey '$Type' cannot be edited through ExecEditTemplate. Use the dedicated management endpoint.")
+            }
             $Entity = @{
                 JSON         = "$JSON"
                 RowKey       = "$GUID"

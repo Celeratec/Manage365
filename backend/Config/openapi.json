@@ -31628,14 +31628,15 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "userAction": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator."
                   },
                   "Username": {
                     "type": "string"
                   },
                   "UseTAP": {
-                    "type": "string",
-                    "description": "Region TAP creation"
+                    "type": "boolean",
+                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator."
                   }
                 },
                 "required": [
@@ -41594,6 +41595,13 @@
                       "description": "Use Get-CIPPBackup which already handles fetching from blob storage"
                     },
                     "PartitionKey": {
+                      "type": "string",
+                      "x-cipp-observed-values": [
+                        "JITRoleTemplate",
+                        "OffloadFunctions"
+                      ]
+                    },
+                    "RowKey": {
                       "type": "string"
                     },
                     "SelectedTypes": {
@@ -41603,7 +41611,11 @@
                       }
                     },
                     "table": {
-                      "type": "string"
+                      "type": "string",
+                      "x-cipp-observed-values": [
+                        "Config",
+                        "templates"
+                      ]
                     }
                   }
                 }

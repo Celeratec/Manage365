@@ -81,7 +81,7 @@ function Set-CIPPUserJITAdmin {
             }
         }
 
-        if (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter) {
+        if (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter -GroupOrTapElevation:($Action -in @('AddGroups', 'AddRolesAndGroups') -and @($Groups).Where({ $_ }).Count -gt 0)) {
             $ApprovalTable = Get-CIPPTable -TableName 'JITAdminRequests'
             $ParsedId = [guid]::Empty
             $Approval = if ([guid]::TryParse($ApprovalRequestId, [ref]$ParsedId)) {

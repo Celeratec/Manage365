@@ -15,7 +15,8 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'CustomRoles', 'DevSecrets') # tables that require superadmin to restore
+    # Tables that decide caller permissions or store forgeable principal blobs require superadmin.
+    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'CustomRoles', 'DevSecrets', 'ApiClients', 'ScheduledTasks', 'JITAdminRequests')
 
     # Resolve the calling user's roles, including Entra group-based roles
     $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
