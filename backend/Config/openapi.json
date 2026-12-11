@@ -31595,7 +31595,12 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "ExpireAction": {
-                    "$ref": "#/components/schemas/LabelValue"
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/LabelValue"
+                      }
+                    ],
+                    "description": "ExpireAction is what runs after the window; only the known enum values are recorded."
                   },
                   "FirstName": {
                     "type": "string"
@@ -41595,9 +41600,6 @@
                       "description": "Use Get-CIPPBackup which already handles fetching from blob storage"
                     },
                     "PartitionKey": {
-                      "type": "string"
-                    },
-                    "RowKey": {
                       "type": "string"
                     },
                     "SelectedTypes": {
@@ -68573,6 +68575,10 @@
                         "x-cipp-field-source": "storage,backend,frontend"
                       },
                       "ETag": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
+                      "ExpireAction": {
                         "type": "string",
                         "x-cipp-field-source": "storage"
                       },
