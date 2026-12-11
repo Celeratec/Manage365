@@ -413,27 +413,27 @@ Describe 'Test-CIPPAccess per-endpoint custom-role evaluation' {
             Should -Throw -ExpectedMessage '*required permission: Identity.User.ReadWrite*'
     }
 
-    It 'permission granted, tenant not allowed, Functionality AnyTenant -> $true' {
+    It 'permission granted, tenant not allowed, Functionality AnyTenant + Query.tenantFilter -> tenant error' {
+        # Query.tenantFilter is a named target for AnyTenant force-scope (Custom tests, etc.).
         $script:CIPPFunctionPermissions = @{ 'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'AnyTenant' } }
         Mock -CommandName Get-Tenants -MockWith { @($script:Tenant1, $script:Tenant2) }
         Mock -CommandName Expand-CIPPTenantGroups -MockWith { @() }
         Mock -CommandName Get-CIPPRolePermissions -MockWith {
             [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
         }
-        Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'tenant-2' }) | Should -BeTrue
+        { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'tenant-2' }) } |
+            Should -Throw -ExpectedMessage "Your roles don't include *"
     }
 
-    It 'UNRESOLVED tenantFilter, Functionality AnyTenant -> $true' {
-        # Constraint: the unresolved-filter deny must never reach AnyTenant endpoints —
-        # the AnyTenant exemption is evaluated after the tenant-scope result, so a
-        # filter that maps to no known tenant still passes here (and only here).
+    It 'UNRESOLVED tenantFilter, Functionality AnyTenant + Query.tenantFilter -> tenant error' {
         $script:CIPPFunctionPermissions = @{ 'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'AnyTenant' } }
         Mock -CommandName Get-Tenants -MockWith { @($script:Tenant1, $script:Tenant2) }
         Mock -CommandName Expand-CIPPTenantGroups -MockWith { @() }
         Mock -CommandName Get-CIPPRolePermissions -MockWith {
             [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
         }
-        Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'ffffffff-ffff-ffff-ffff-ffffffffffff' }) | Should -BeTrue
+        { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'ffffffff-ffff-ffff-ffff-ffffffffffff' }) } |
+            Should -Throw -ExpectedMessage "Your roles don't include *"
     }
 
     It 'permission granted, tenant not allowed, no AnyTenant -> tenant error' {

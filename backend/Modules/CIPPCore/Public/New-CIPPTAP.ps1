@@ -12,15 +12,7 @@ function New-CIPPTAP {
     )
 
     try {
-        # TAP grants interactive access equivalent to the target's directory roles. When the
-        # HTTP caller is identified, refuse for JIT-restricted / unresolved principals.
-        # Headerless scheduled jobs (trusted system path) keep working without this check.
-        if ($Headers) {
-            $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-            if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
-                throw 'Temporary Access Pass creation is not permitted for callers restricted by a JIT Role Template.'
-            }
-        }
+        Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Temporary Access Pass creation'
 
         # Build the request body based on provided parameters
         $RequestBody = @{}

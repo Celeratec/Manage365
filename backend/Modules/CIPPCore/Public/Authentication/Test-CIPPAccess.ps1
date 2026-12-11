@@ -490,9 +490,9 @@ function Test-CIPPAccess {
                 $swPermissionEval.Stop()
                 $AccessTimings['EvaluatePermissions'] = $swPermissionEval.Elapsed.TotalMilliseconds
 
-                # AnyTenant still skips denial when only Query.tenantFilter is set (legacy).
-                # Bulk deploy handlers and ListExternalTenantInfo put the acted-on tenant in body
-                # keys or Query.tenant — those must still be scoped.
+                # AnyTenant still scopes when the request names a tenant under body keys or
+                # Query.tenantFilter / Query.tenant / Query.tenantId (Custom tests, bulk deploy,
+                # ListExternalTenantInfo).
                 $NamedTenantsForceScope = @(
                     $Request.Body.tenantFilter
                     $Request.Body.tenantId
