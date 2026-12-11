@@ -20,6 +20,7 @@ BeforeAll {
     function New-GraphPostRequest { param($uri, $tenantid, $type, $body, $AsApp) }
     function New-GraphBulkRequest { param($Requests, $tenantid, $scope, $asapp) }
     function New-ExoRequest { param($tenantid, $cmdlet, $cmdParams, $Select, $Anchor, $UseSystemMailbox) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
     function Set-CIPPUserLicense { param($UserId, $TenantFilter, $AddLicenses, $RemoveLicenses, $Headers, $APIName) }
     function Set-CIPPCopyGroupMembers { param($Headers, $CopyFromId, $UserID, $TenantFilter) }
     function Add-CIPPAlias { param($User, $Aliases, $UserPrincipalName, $TenantFilter, $APIName, $Headers) }
@@ -70,7 +71,12 @@ Describe 'Set-CIPPUser - group membership' {
         Mock -CommandName Write-LogMessage -MockWith { }
         Mock -CommandName New-GraphPostRequest -MockWith { }
         Mock -CommandName New-ExoRequest -MockWith { }
-        Mock -CommandName New-GraphGetRequest -MockWith { @() }
+        Mock -CommandName New-GraphGetRequest -MockWith {
+            [pscustomobject]@{ id = 'group'; isAssignableToRole = $false }
+        }
+        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
+            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() }
+        }
         Mock -CommandName Set-CIPPCopyGroupMembers -MockWith { [PSCustomObject]@{ Success = @(); Error = @() } }
         # By default the group lookup tells us nothing, so the option's own fields decide.
         # The mock reads script scope because it runs long after Set-GroupLookup has returned.

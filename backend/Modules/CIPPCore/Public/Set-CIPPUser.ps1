@@ -118,14 +118,22 @@ function Set-CIPPUser {
                 }
             }
         }
-        if ($UserObj.password -or $BodyToShip.passwordProfile) {
+        # Strip any credential fields that slipped onto BodyToShip before the profile PATCH.
+        foreach ($Blocked in @('password', 'passwordPolicies')) {
+            if ($BodyToShip.PSObject.Properties.Name -contains $Blocked) {
+                $BodyToShip.PSObject.Properties.Remove($Blocked)
+            }
+        }
+        if ($BodyToShip.passwordProfile -and $BodyToShip.passwordProfile.password) {
             Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
+            $BodyToShip.passwordProfile.Remove('password')
         }
         $bodyToShip = ConvertTo-Json -Depth 10 -InputObject $BodyToship -Compress
         $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $BodyToship -verbose
         $Results.Add( 'Success. The user has been edited.' )
         Write-LogMessage -API $APIName -tenant ($UserObj.tenantFilter) -headers $Headers -message "Edited user $($UserObj.DisplayName) with id $($UserObj.id)" -Sev Info
         if ($UserObj.password) {
+            Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
             $passwordProfile = [pscustomobject]@{'passwordProfile' = @{ 'password' = $UserObj.password; 'forceChangePasswordNextSignIn' = [boolean]$UserObj.MustChangePass } } | ConvertTo-Json
             $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $PasswordProfile -Verbose
             $Results.Add("Success. The password has been set to $($UserObj.password)")
@@ -268,8 +276,37 @@ function Set-CIPPUser {
             Write-Host "About to add $($UserObj.userPrincipalName) to $GroupName. Group ID is: $GroupID and type is: $GroupType"
 
             try {
-                # Route through Add-CIPPGroupMember so the role-assignable JIT gate applies.
-                $null = Add-CIPPGroupMember -Headers $Headers -GroupType $GroupType -GroupId $GroupID -Member @($UserObj.id) -TenantFilter $UserObj.tenantFilter -APIName $APIName
+                # Role-assignable groups grant directory roles via membership — same gate as Add-CIPPGroupMember.
+                $RoleAssignable = $false
+                try {
+                    $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupID`?`$select=id,isAssignableToRole" -tenantid $UserObj.tenantFilter
+                    $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
+                } catch {
+                    $RoleAssignable = $true
+                }
+                if ($RoleAssignable) {
+                    $MustRefuse = $true
+                    if ($Headers) {
+                        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                        $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+                    }
+                    if ($MustRefuse) {
+                        throw "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                    }
+                }
+
+                if (& $UseExchangeForGroup $_.addedFields $ResolvedGroupTypes[$GroupID]) {
+                    Write-Host 'Adding to group via Add-DistributionGroupMember'
+                    $Params = @{ Identity = $GroupID; Member = $UserObj.id; BypassSecurityGroupManagerCheck = $true }
+                    $null = New-ExoRequest -tenantid $UserObj.tenantFilter -cmdlet 'Add-DistributionGroupMember' -cmdParams $params -UseSystemMailbox $true
+                } else {
+                    Write-Host 'Adding to group via Graph'
+                    $UserBody = [PSCustomObject]@{
+                        '@odata.id' = "https://graph.microsoft.com/beta/directoryObjects/$($UserObj.id)"
+                    }
+                    $UserBodyJSON = ConvertTo-Json -Compress -Depth 10 -InputObject $UserBody
+                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/`$ref" -tenantid $UserObj.tenantFilter -type POST -body $UserBodyJSON -Verbose
+                }
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Added $($UserObj.DisplayName) to $GroupName group" -Sev Info
                 $Results.Add("Success. $($UserObj.DisplayName) has been added to $GroupName")
             } catch {

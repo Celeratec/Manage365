@@ -21,7 +21,8 @@ function Assert-CIPPJITCredentialWriteAllowed {
         [string]$Action = 'Credential write'
     )
 
-    if (-not $Headers) {
+    # Empty hashtables are truthy in PowerShell; require an actual principal blob.
+    if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers.'x-ms-client-principal')) {
         return
     }
 

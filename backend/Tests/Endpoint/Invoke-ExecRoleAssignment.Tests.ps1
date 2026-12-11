@@ -26,7 +26,7 @@ BeforeAll {
             Headers = @{ 'x-ms-client-principal' = 'e30=' }
             Body    = [pscustomobject]@{
                 tenantFilter      = 'contoso.com'
-                userId            = 'user-1'
+                userId            = '11111111-1111-1111-1111-111111111111'
                 userPrincipalName = 'user@contoso.com'
                 displayName       = 'User'
                 action            = $Action
