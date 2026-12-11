@@ -28,8 +28,14 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
     }
 
     It 'blocks an elevation that adds roles beyond the approved request' {
-        $Wider = $Grant.Clone(); $Wider.Roles = @($Role, 'other-role')
+        $ExtraRole = '11111111-2222-3333-4444-555555555555'
+        $Wider = $Grant.Clone(); $Wider.Roles = @($Role, $ExtraRole)
         { Set-CIPPUserJITAdmin @Wider -ApprovalRequestId $RequestId -WhatIf } | Should -Throw '*no approved JIT Admin request*'
+    }
+
+    It 'blocks an elevation that uses a non-GUID role id' {
+        $Wider = $Grant.Clone(); $Wider.Roles = @($Role, 'other-role')
+        { Set-CIPPUserJITAdmin @Wider -ApprovalRequestId $RequestId -WhatIf } | Should -Throw '*must be GUIDs*'
     }
 
     It 'blocks an elevation for a different user than the approved request' {

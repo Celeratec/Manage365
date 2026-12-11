@@ -66,8 +66,10 @@ function Import-CommunityTemplate {
             $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$($Template.RowKey)' and PartitionKey eq '$($Template.PartitionKey)'" -ErrorAction SilentlyContinue
 
             if ($Existing) {
-                if ([string]::IsNullOrWhiteSpace($Existing.Source) -or ($Source -and $Existing.Source -ne $Source)) {
-                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is not owned by source '$Source'."
+                # Refuse overwrite only when the row is clearly owned by a different community
+                # source. Legacy rows with no Source (or matching Source) still update in place.
+                if ($Source -and -not [string]::IsNullOrWhiteSpace($Existing.Source) -and $Existing.Source -ne $Source) {
+                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is owned by source '$($Existing.Source)', not '$Source'."
                 }
                 # This write is a full replace keyed on RowKey, so an unchanged repo file would
                 # silently revert edits made in CIPP. Only write when the SHA moved, or when -Force

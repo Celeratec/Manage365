@@ -31600,7 +31600,7 @@
                         "$ref": "#/components/schemas/LabelValue"
                       }
                     ],
-                    "description": "ExpireAction is what runs after the window; only the known enum values are recorded."
+                    "description": "Resolve ExpireAction once; approval rows and the expiry scheduled task must use the same value."
                   },
                   "FirstName": {
                     "type": "string"
@@ -31641,7 +31641,7 @@
                   },
                   "UseTAP": {
                     "type": "boolean",
-                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator."
+                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator. Destructive expiry actions (DeleteUser/DisableUser) also need the same gate — otherwise a capped operator can schedule account deletion without the role-template / approval check."
                   }
                 },
                 "required": [
@@ -41708,6 +41708,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
@@ -87164,6 +87167,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
