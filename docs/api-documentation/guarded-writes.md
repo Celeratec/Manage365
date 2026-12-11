@@ -20,6 +20,7 @@ The admin role already includes every permission the API publishes. That list is
 | `ExecSetMailboxCustomAttributes` | `Exchange.Mailbox.ReadWrite` |
 | `ExecSoftDeleteMailboxFolder` | `Exchange.Mailbox.ReadWrite` |
 | `ExecRestoreMailboxFolder` | `Exchange.Mailbox.ReadWrite` |
+| `ExecTenantCPVRefresh` | `Tenant.CPV.ReadWrite` |
 | `ListMyApiRoles` | `CIPP.Core.Read` |
 | `ListPermissionGrantPreApproval` | `Tenant.AppGovernance.Read` |
 | `ListSecurityDefaults` | `Tenant.AppGovernance.Read` |
@@ -52,3 +53,5 @@ For a **read-only** check of `Test-ServicePrincipalAuthorization` or `Test-Appli
 `ListMailQuarantine` accepts `StartReceivedDate`, `EndReceivedDate`, `SenderAddress`, `RecipientAddress`, and `QuarantineTypes` in addition to the existing names. A range longer than 30 days is rejected. Omitting the dates still searches the last 7 days.
 
 `ExecEditCAPolicyFull` reads the current policy, merges the supplied fields, and refuses the PATCH when it would drop `grantControls`, `sessionControls`, `conditions`, `excludeUsers`, or `excludeGroups` unless `ConfirmRemoval` names those fields.
+
+`ExecTenantCPVRefresh` refreshes CIPP-SAM CPV permissions for **one** customer tenant. It uses `-DefaultDryRun` (omitted `dryRun`/`preview` means preview). Role: `Tenant.CPV.ReadWrite` (editors do not inherit it from `*.ReadWrite`; grant it explicitly on a custom role). It refuses `AllTenants`, tenant-group selectors, `PartnerTenant` / `$env:TenantID`, unknown tenants, and `delegatedPrivilegeStatus` `directTenant`. Any `ResetSP`, `resetSP`, or `reset` field in the body or query returns **403** and is audited — this endpoint never calls `Set-CIPPCPVConsent -ResetSP $true` or the Partner Center `applicationconsents` DELETE. On `dryRun` it performs no writes and returns `Before` (the `cpvtenants` row, whether the CIPP-SAM service principal exists, missing app roles versus `Get-CippSamPermissions -NoDiff` defaults, and SAM directory-role membership) plus `WhatIfPlan`. On execute it consents with `ResetSP` false only when the service principal is missing, then applies `CIPPDefaults` application and delegated permissions and `Set-CIPPSAMAdminRoles`, persists `cpvtenants` (`LastStatus` / `LastError` / carried-forward `ConsentAttempts` and `LastResetUtc`), and returns `Results`, `Status`, `AuditId`, `Before`, `After`, and `WhatIfPlan`. Execute is limited by a durable **10-minute per-tenant cooldown** in table storage (`GuardedWriteCooldown`). Legacy `ExecCPVPermissions` and estate-wide `ExecCPVRefresh` are unchanged.
