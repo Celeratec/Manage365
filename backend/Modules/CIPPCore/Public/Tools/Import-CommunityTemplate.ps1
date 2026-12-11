@@ -22,10 +22,36 @@ function Import-CommunityTemplate {
             Write-Host "This is going to be a direct write to table, it's a CIPP template. We're writing $($Template.RowKey)"
             $Template = $Template | Select-Object * -ExcludeProperty Timestamp
 
-            # Reject privilege-policy partitions before any side-write (AppPermissions upsert, etc.).
-            # StandardsTemplateV2 remains importable as community content.
-            if ($Template.PartitionKey -in @('JITRoleTemplate', 'AppApprovalTemplate')) {
-                throw "Refusing to import PartitionKey '$($Template.PartitionKey)': policy templates cannot be written through community import."
+            # PartitionKey must be a single string from the community-import allow-list. Arrays
+            # and policy partitions (JIT/PIM/app-approval) are refused before any side-write.
+            $PartitionKey = $Template.PartitionKey
+            if ($PartitionKey -isnot [string] -or [string]::IsNullOrWhiteSpace($PartitionKey)) {
+                throw "Refusing to import: PartitionKey must be a single non-empty string."
+            }
+            $ImportablePartitions = @(
+                'StandardsTemplateV2'
+                'CATemplate'
+                'TransportTemplate'
+                'ExConnectorTemplate'
+                'GroupTemplate'
+                'AppTemplate'
+                'ContactTemplate'
+                'SharePointTemplate'
+                'AssignmentFilterTemplate'
+                'IntuneReusableSettingTemplate'
+                'IntuneTemplate'
+                'DlpCompliancePolicyTemplate'
+                'RetentionCompliancePolicyTemplate'
+                'SensitivityLabelTemplate'
+                'SensitiveInfoTypeTemplate'
+                'UserDefaultTemplate'
+                'ReportBuilderTemplate'
+                'BaselineTemplate'
+                'CustomTest'
+                'Other'
+            )
+            if ($PartitionKey -notin $ImportablePartitions) {
+                throw "Refusing to import PartitionKey '$PartitionKey': not on the community-import allow-list."
             }
 
             # Support both objects and json string in repo (support pretty printed json in repo)

@@ -368,7 +368,8 @@ Describe 'Add-CIPPGroupMember' {
 
             $null = Add-CIPPGroupMember -GroupType 'Security' -GroupId 'group-guid' -Member @('sseck@contoso.com') -TenantFilter 'contoso.com'
 
-            Should -Invoke New-GraphGetRequest -Times 1 -Exactly -ParameterFilter {
+            # Get-CIPPGroupType plus the role-assignable JIT guard each read the group once.
+            Should -Invoke New-GraphGetRequest -Times 2 -Exactly -ParameterFilter {
                 $uri -like '*groups/group-guid*'
             }
             Should -Invoke New-GraphBulkRequest -Times 1 -Exactly -ParameterFilter {
