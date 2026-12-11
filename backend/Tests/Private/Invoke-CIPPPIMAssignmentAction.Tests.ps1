@@ -274,4 +274,21 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
             $script:Posts[0].Body.action | Should -Be 'adminRemove'
         }
     }
+
+    Context 'caller directory-role permission' {
+        BeforeEach {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false } }
+            Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
+        }
+
+        It 'refuses a grant from a caller without Identity.Role.ReadWrite' {
+            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'PT1H' -Justification 'test' -Headers $script:Headers } | Should -Throw '*Identity.Role.ReadWrite*'
+            Should -Invoke New-GraphPOSTRequest -Times 0 -Exactly
+        }
+
+        It 'refuses a Remove from an identified caller without Identity.Role.ReadWrite' {
+            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action Remove -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Justification 'test' -Headers $script:Headers } | Should -Throw '*Identity.Role.ReadWrite*'
+            Should -Invoke New-GraphPOSTRequest -Times 0 -Exactly
+        }
+    }
 }

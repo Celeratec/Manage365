@@ -35,9 +35,16 @@ function Test-CIPPGroupMembershipElevationTarget {
         $GroupId = $Parsed.ToString('D')
     }
 
+    # A tenant id or domain never carries these; a stringified {value,label} selector does, and
+    # New-GraphGetRequest refuses it with a non-terminating error that would read as "not privileged".
+    if ([string]::IsNullOrWhiteSpace($TenantFilter) -or $TenantFilter -match '[@{}\s/\\?#;=]') {
+        return $true
+    }
+
     $RoleAssignable = $false
     try {
-        $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,isAssignableToRole" -tenantid $TenantFilter
+        $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,isAssignableToRole" -tenantid $TenantFilter -ErrorAction Stop
+        if (-not $GroupMeta) { return $true }
         $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
     } catch {
         # Fail closed when the flag cannot be read.
@@ -56,11 +63,12 @@ function Test-CIPPGroupMembershipElevationTarget {
         $AccessGroups = @()
     }
 
-    # Members of a group nested directly inside an AccessRoleGroups group inherit its CIPP role.
+    # Members of a group nested at any depth inside an AccessRoleGroups group inherit its CIPP role
+    # (role resolution uses transitiveMemberOf), so check every ancestor, not just direct parents.
     $AccessGroupIds = @($AccessGroups | ForEach-Object { [string]$_.GroupId } | Where-Object { $_ })
     if ($AccessGroupIds.Count -gt 0) {
         try {
-            $ParentGroups = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId/memberOf/microsoft.graph.group?`$select=id" -tenantid $TenantFilter)
+            $ParentGroups = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId/transitiveMemberOf/microsoft.graph.group?`$select=id" -tenantid $TenantFilter -ErrorAction Stop)
             if (@($ParentGroups | Where-Object { $AccessGroupIds -contains [string]$_.id }).Count -gt 0) {
                 return $true
             }

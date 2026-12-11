@@ -720,6 +720,19 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
                 Should -Throw -ExpectedMessage "Your roles don't include *"
         }
 
+        It 'DENIES a partner-scope AnyTenant endpoint (ExecOnboardTenant) when a decoy in-scope tenant is named' {
+            $script:CIPPFunctionPermissions = @{
+                'Invoke-ExecResetPass'     = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+                'Invoke-ExecOnboardTenant' = @{ Role = 'Tenant.Administration.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+            }
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Tenant.Administration.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ id = 'relationship-of-another-customer'; tenantFilter = 'tenant-1' }
+            { Test-CIPPAccess -Request (New-UserRequest -CIPPEndpoint 'ExecOnboardTenant' -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't allow this on all tenants*"
+        }
+
         It 'DENIES Body.customerId / defaultDomainName naming an out-of-scope tenant' {
             Mock -CommandName Get-CIPPRolePermissions -MockWith {
                 [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }

@@ -37,6 +37,26 @@ function Add-CIPPScheduledTask {
             try {
                 $Filter = "PartitionKey eq 'ScheduledTask' and RowKey eq '$($RowKey)'"
                 $ExistingTask = (Get-CIPPAzDataTableEntity @Table -Filter $Filter)
+                # Stored Headers are the task author's identity, which credential/JIT gates authorise.
+                # Whoever re-runs the task must be checked as themselves: re-stamp the live caller's
+                # headers (and creating principal), or refuse a re-run that carries no caller identity.
+                if (-not [string]::IsNullOrWhiteSpace($ExistingTask.Parameters)) {
+                    $StoredParameters = $ExistingTask.Parameters | ConvertFrom-Json -AsHashtable
+                    $StoredHeaderKeys = @($StoredParameters.Keys | Where-Object { $_ -eq 'Headers' })
+                    if ($StoredHeaderKeys.Count -gt 0) {
+                        $LiveHeaders = if ($Headers) { $Headers | Select-Object -Property 'x-forwarded-for', 'x-ms-client-principal', 'x-ms-client-principal-idp', 'x-ms-client-principal-name' }
+                        $LiveHash = Get-CIPPHeaderPrincipalHash -Headers $LiveHeaders
+                        if (-not $LiveHash) {
+                            throw 'this task runs as a CIPP user and can only be re-run with caller identity.'
+                        }
+                        if ($LiveHash -ne $ExistingTask.CreatingPrincipalHash) {
+                            foreach ($Key in $StoredHeaderKeys) { $StoredParameters.Remove($Key) }
+                            $StoredParameters['Headers'] = $LiveHeaders
+                            $ExistingTask.Parameters = [string]($StoredParameters | ConvertTo-Json -Depth 10 -Compress)
+                            $ExistingTask | Add-Member -NotePropertyName 'CreatingPrincipalHash' -NotePropertyValue ([string]$LiveHash) -Force
+                        }
+                    }
+                }
                 $Now = [int64](([datetime]::UtcNow) - (Get-Date '1/1/1970')).TotalSeconds
                 $DueSlot = Get-CIPPScheduledTaskNextRun -Recurrence $ExistingTask.Recurrence -ScheduledTime $ExistingTask.ScheduledTime -Due
                 $ExistingTask.ScheduledTime = [string]($DueSlot -gt 0 ? $DueSlot : $Now)

@@ -5,6 +5,7 @@ BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $FunctionPath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/Add-CIPPScheduledTask.ps1'
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Get-CIPPScheduledTaskNextRun.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Get-CIPPHeaderPrincipalHash.ps1')
 
     function Get-CIPPTable { param($TableName) }
     function Get-CIPPAzDataTableEntity { param($Context, $Filter, $Property) }
@@ -79,5 +80,33 @@ Describe 'Add-CIPPScheduledTask hashtable input' {
         $Stored = [int64]$script:CapturedEntity.ScheduledTime
         $Stored | Should -BeLessOrEqual ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
         (([int64]$script:Future - $Stored) % 3600) | Should -Be 0
+    }
+
+    Context 're-running a task that carries its author''s identity' {
+        BeforeEach {
+            # Non-secret fixture blobs (not real EasyAuth tokens) so pre-commit scanners stay quiet.
+            $script:Author = @{ 'x-ms-client-principal' = 'test-author-principal'; 'x-ms-client-principal-name' = 'author@contoso.com' }
+            $script:Rerunner = @{ 'x-ms-client-principal' = 'test-rerunner-principal'; 'x-ms-client-principal-name' = 'rerunner@contoso.com' }
+            $script:AuthorHash = Get-CIPPHeaderPrincipalHash -Headers $script:Author
+            $script:AuthorParameters = @{ UserID = 'victim@contoso.com'; Headers = $script:Author } | ConvertTo-Json -Compress
+            Mock -CommandName Get-CIPPAzDataTableEntity -MockWith {
+                [pscustomobject]@{ PartitionKey = 'ScheduledTask'; RowKey = 'abc'; Name = 'Reset'; ScheduledTime = $script:Future; TaskState = 'Completed'; Parameters = $script:AuthorParameters; CreatingPrincipalHash = $script:AuthorHash }
+            }
+            Mock -CommandName Add-CippQueueMessage -MockWith { $true }
+        }
+
+        It 're-stamps the live caller''s headers and creating principal' {
+            Add-CIPPScheduledTask -RunNow -RowKey 'abc' -Headers ([pscustomobject]$script:Rerunner)
+
+            $Stored = $script:CapturedEntity.Parameters | ConvertFrom-Json
+            $Stored.Headers.'x-ms-client-principal-name' | Should -Be 'rerunner@contoso.com'
+            $Stored.UserID | Should -Be 'victim@contoso.com'
+            $script:CapturedEntity.CreatingPrincipalHash | Should -Be (Get-CIPPHeaderPrincipalHash -Headers $script:Rerunner)
+        }
+
+        It 'refuses a re-run that carries no caller identity' {
+            Add-CIPPScheduledTask -RunNow -RowKey 'abc' | Should -BeLike 'Could not run task*caller identity*'
+            Should -Invoke Add-CippQueueMessage -Times 0 -Exactly
+        }
     }
 }

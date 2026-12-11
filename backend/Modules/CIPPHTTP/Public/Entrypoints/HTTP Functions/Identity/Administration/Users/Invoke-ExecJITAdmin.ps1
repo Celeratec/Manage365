@@ -571,7 +571,8 @@ function Invoke-ExecJITAdmin {
         }
         ScheduledTime = $Request.Body.EndDate
     }
-    $null = Add-CIPPScheduledTask -Task $DisableTaskBody -hidden $false
+    # Stamp the creating principal so Set-CIPPUserJITAdmin can re-authorise a DeleteUser/DisableUser expiry at run time.
+    $null = Add-CIPPScheduledTask -Task $DisableTaskBody -hidden $false -Headers $Headers
     Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin $ExpireActionValue task for $Username" -Sev 'Info'
     $Results.Add("Scheduling JIT Admin $ExpireActionValue task for $Username")
 

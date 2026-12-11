@@ -53,11 +53,14 @@ function Set-CIPPUserJITAdmin {
         [string]$ApprovalRequestId
     )
 
-    if ($Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups')) {
-        # Enforce the JIT Role Template at the write path so scheduled tasks cannot bypass the
-        # HTTP-endpoint gates. Caller identity is required for grant actions.
+    # Grants and destructive expiry (delete/disable) run with app-only Graph credentials, usually from
+    # a scheduled task, so both re-authorise the caller here instead of trusting the scheduling-time gate.
+    $IsGrantAction = $Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups')
+    $IsDestructiveAction = $Action -in @('DeleteUser', 'DisableUser')
+    if ($IsGrantAction -or $IsDestructiveAction) {
+        $Operation = if ($IsGrantAction) { 'elevation' } else { $Action }
         if (-not $Headers) {
-            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): caller identity headers are required for role or group grants"
+            $Message = "Blocked JIT Admin $Operation of $($User.UserPrincipalName): caller identity headers are required for role or group grants and account delete/disable"
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
             throw $Message
         }
@@ -77,12 +80,46 @@ function Set-CIPPUserJITAdmin {
             }
             $HeaderPrincipalHash = Get-CIPPHeaderPrincipalHash -Headers $Headers
             if ([string]::IsNullOrWhiteSpace($ScheduledTask.CreatingPrincipalHash) -or -not $HeaderPrincipalHash -or $ScheduledTask.CreatingPrincipalHash -ne $HeaderPrincipalHash) {
-                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): scheduled task $ScheduledTaskId has no verified creating principal matching its caller headers"
+                $Message = "Blocked JIT Admin $Operation of $($User.UserPrincipalName): scheduled task $ScheduledTaskId has no verified creating principal matching its caller headers"
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
                 throw $Message
             }
         }
+    }
 
+    if ($IsDestructiveAction) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        # The delete/disable below pastes the UPN into the Graph path unencoded; a path or fragment
+        # character would make it act on a different object than the one authorised here.
+        $Refusal = if ("$($User.UserPrincipalName)" -match '[/?#\\]|(\.\.)' -or [string]::IsNullOrWhiteSpace($User.UserPrincipalName)) {
+            'target user must be an object id or a plain user principal name'
+        } elseif ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            'calling principal roles could not be determined'
+        } elseif ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            'caller does not hold Identity.Role.ReadWrite'
+        }
+        if (-not $Refusal -and $AllowedRoles.Restricted) {
+            # A capped operator may only delete/disable an account that holds no directory role
+            # outside their JIT Role Template (e.g. the JIT account they created), never a wider admin.
+            try {
+                $EncodedTarget = [System.Uri]::EscapeDataString([string]$User.UserPrincipalName)
+                $HeldRoles = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$EncodedTarget/transitiveMemberOf/microsoft.graph.directoryRole?`$select=roleTemplateId" -tenantid $TenantFilter -ErrorAction Stop)
+                $ForbiddenHeld = @($HeldRoles.roleTemplateId | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
+                if ($ForbiddenHeld.Count -gt 0) {
+                    $Refusal = "target holds directory role(s) outside the caller's JIT Role Template ($($ForbiddenHeld -join ', '))"
+                }
+            } catch {
+                $Refusal = "target directory roles could not be read: $($_.Exception.Message)"
+            }
+        }
+        if ($Refusal) {
+            $Message = "Blocked JIT Admin $Action of $($User.UserPrincipalName): $Refusal"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+    }
+
+    if ($IsGrantAction) {
         # Role and group ids are pasted into Graph paths — reject anything that is not a GUID.
         $InvalidGrantIds = [System.Collections.Generic.List[string]]::new()
         $NormalizedRoles = [System.Collections.Generic.List[string]]::new()

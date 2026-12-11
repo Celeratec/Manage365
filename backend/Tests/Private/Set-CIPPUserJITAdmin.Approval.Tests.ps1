@@ -5,6 +5,7 @@ BeforeAll {
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
+    function New-GraphGetRequest { [CmdletBinding()] param($uri, $tenantid) }
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/ConvertTo-CIPPODataFilterValue.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Get-CIPPHeaderPrincipalHash.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Set-CIPPUserJITAdmin.ps1')
@@ -72,6 +73,46 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
         $Groups.Groups = @('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
         $Groups.Roles = @()
         { Set-CIPPUserJITAdmin @Groups -WhatIf } | Should -Throw '*group membership elevation*'
+    }
+
+    Context 'destructive expiry actions' {
+        BeforeEach {
+            Mock Get-CIPPJITAdminApprovalRequirement { }
+            $script:Destroy = @{ TenantFilter = 'contoso.com'; User = @{ UserPrincipalName = 'admin@contoso.com' }; Action = 'DeleteUser'; Headers = $Headers }
+        }
+
+        It 'refuses <Action> without caller identity headers' -ForEach @(@{ Action = 'DeleteUser' }, @{ Action = 'DisableUser' }) {
+            $NoHeaders = $script:Destroy.Clone(); $NoHeaders.Remove('Headers'); $NoHeaders.Action = $Action
+            { Set-CIPPUserJITAdmin @NoHeaders -WhatIf } | Should -Throw '*caller identity headers*'
+        }
+
+        It 'refuses a caller without Identity.Role.ReadWrite' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false } }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*Identity.Role.ReadWrite*'
+        }
+
+        It 'refuses a template-restricted caller when the target holds a role outside the template' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('11111111-2222-3333-4444-555555555555'); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*outside the caller''s JIT Role Template*'
+        }
+
+        It 'refuses a template-restricted caller when the target roles cannot be read' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { throw 'Graph unavailable' }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Throw '*could not be read*'
+        }
+
+        It 'allows a template-restricted caller to remove an account holding only template roles' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role); CanAssignDirectoryRoles = $true } }
+            Mock New-GraphGetRequest { @([pscustomobject]@{ roleTemplateId = $Role }) }
+            { Set-CIPPUserJITAdmin @script:Destroy -WhatIf } | Should -Not -Throw
+        }
+
+        It 'refuses a target UPN carrying a path or fragment character' {
+            $Fragment = $script:Destroy.Clone(); $Fragment.User = @{ UserPrincipalName = 'jit@contoso.com#/../victim@contoso.com' }
+            { Set-CIPPUserJITAdmin @Fragment -WhatIf } | Should -Throw '*plain user principal name*'
+        }
     }
 
     Context 'running inside a scheduled task' {

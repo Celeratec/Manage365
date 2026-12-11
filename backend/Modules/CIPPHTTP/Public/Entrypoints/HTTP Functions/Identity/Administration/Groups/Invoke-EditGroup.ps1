@@ -50,7 +50,7 @@ function Invoke-EditGroup {
 
     $AddMembers = $UserObj.AddMember
 
-    $TenantId = $UserObj.tenantId ?? $UserObj.tenantFilter
+    $TenantId = $UserObj.tenantId ?? $UserObj.tenantFilter.value ?? $UserObj.tenantFilter
 
     $MemberODataBindString = 'https://graph.microsoft.com/v1.0/directoryObjects/{0}'
     $BulkRequests = [System.Collections.Generic.List[object]]::new()
@@ -110,14 +110,15 @@ function Invoke-EditGroup {
     if ($AddMembers) {
         # Role-assignable groups grant directory roles via membership. Refuse adds for callers capped
         # by a JIT Role Template so Edit Group cannot bypass Add-CIPPGroupMember / ExecJITAdmin.
-        if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $UserObj.tenantFilter) {
+        # Checked against $TenantId, the tenant the member write below targets.
+        if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $TenantId) {
             $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
             if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
                 $BlockedMsg = "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddMembers = @()
-            } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
+            } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
                 $BlockedMsg = "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'

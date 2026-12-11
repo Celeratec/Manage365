@@ -238,6 +238,17 @@ function Push-ExecScheduledCommand {
         Write-Information "Failed to remove parameters: $($_.Exception.Message)"
     }
 
+    # Replayed Headers only stand for the task creator while they match the principal stamped from
+    # the live request; otherwise drop them so identity-gated writes fail closed.
+    if (-not [string]::IsNullOrWhiteSpace($CurrentTask.CreatingPrincipalHash)) {
+        foreach ($HeaderKey in @($commandParameters.Keys | Where-Object { $_ -eq 'Headers' })) {
+            if ((Get-CIPPHeaderPrincipalHash -Headers $commandParameters[$HeaderKey]) -ne $CurrentTask.CreatingPrincipalHash) {
+                Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Task $($task.Name): stored caller headers do not match the task's creating principal and were dropped." -sev Alert
+                $commandParameters.Remove($HeaderKey)
+            }
+        }
+    }
+
     # Stored parameters are user input: the command's tenant parameter is forced to the authorized
     # task tenant so a stored value can never target another tenant. When a command declares more
     # than one tenant-identifying name, only the most specific one is injected and the others are

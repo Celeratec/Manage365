@@ -547,8 +547,18 @@ function Test-CIPPAccess {
                 # a free pass — require at least one granting role that includes AllTenants.
                 # Skip when -TenantFilter was passed explicitly (Assert-CippTenantAccess with an
                 # empty list is vacuous — zero tenants to authorise).
+                # Partner-scope endpoints act on the tenant behind a GDAP relationship, invite or
+                # onboarding id rather than a tenant key, so naming an in-scope tenant authorises
+                # nothing they act on: they always need an AllTenants grant.
+                $PartnerScopeEndpoints = @(
+                    'ExecOnboardTenant', 'ExecAddTenant', 'AddTenant',
+                    'ExecGDAPInvite', 'ExecGDAPInviteApproved', 'ExecGDAPAccessAssignment', 'ExecGDAPRemoveGArole',
+                    'ExecGDAPRepairRoleMappings', 'ExecGDAPRoleTemplate', 'ExecAddGDAPRole', 'ExecDeleteGDAPRoleMapping',
+                    'ExecDeleteGDAPRelationship', 'ExecAutoExtendGDAP'
+                )
+                $RequiresAllTenantsGrant = $Request.Params.CIPPEndpoint -in $PartnerScopeEndpoints
                 if ($TenantAllowed -and $Functionality -match 'AnyTenant' -and -not $ExplicitTargets -and
-                    $Targets.Count -eq 1 -and [string]::IsNullOrWhiteSpace($Targets[0].Id)) {
+                    ($RequiresAllTenantsGrant -or ($Targets.Count -eq 1 -and [string]::IsNullOrWhiteSpace($Targets[0].Id)))) {
                     $HasAllTenantsGrant = $GrantingRoles.Where({
                             ($_.BlockedTenants | Measure-Object).Count -eq 0 -and $_.AllowedTenants -contains 'AllTenants'
                         }, 'First').Count -gt 0
