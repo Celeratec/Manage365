@@ -17,20 +17,6 @@
   "Set-TransportRule": ["Identity", "Mode", "Priority"],
   "Enable-TransportRule": ["Identity"],
   "Disable-TransportRule": ["Identity"],
-<<<<<<< HEAD
   "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"],
-  "Set-HostedContentFilterPolicy": ["Identity", "MarkAsSpamEmbedTagsInHtml", "MarkAsSpamEmptyMessages", "MarkAsSpamFormTagsInHtml", "MarkAsSpamFramesInHtml", "MarkAsSpamFromAddressAuthFail", "MarkAsSpamJavaScriptInHtml", "MarkAsSpamNdrBackscatter", "MarkAsSpamObjectTagsInHtml", "MarkAsSpamSensitiveWordList", "MarkAsSpamSpfRecordHardFail", "MarkAsSpamWebBugsInHtml", "IncreaseScoreWithBizOrInfoUrls", "IncreaseScoreWithImageLinks", "IncreaseScoreWithNumericIps", "IncreaseScoreWithRedirectToOtherPort"],
-  "Get-HostedOutboundSpamFilterPolicy": ["Identity"],
-  "New-HostedOutboundSpamFilterPolicy": ["Name", "AutoForwardingMode", "RecipientLimitExternalPerHour", "RecipientLimitInternalPerHour", "RecipientLimitPerDay", "ActionWhenThresholdReached", "NotifyOutboundSpam", "NotifyOutboundSpamRecipients", "BccSuspiciousOutboundMail", "BccSuspiciousOutboundAdditionalRecipients"],
-  "Set-HostedOutboundSpamFilterPolicy": ["Identity", "AutoForwardingMode", "RecipientLimitExternalPerHour", "RecipientLimitInternalPerHour", "RecipientLimitPerDay", "ActionWhenThresholdReached", "NotifyOutboundSpam", "NotifyOutboundSpamRecipients", "BccSuspiciousOutboundMail", "BccSuspiciousOutboundAdditionalRecipients"],
-  "Remove-HostedOutboundSpamFilterPolicy": ["Identity", "Confirm"],
-  "Get-HostedOutboundSpamFilterRule": ["Identity"],
-  "New-HostedOutboundSpamFilterRule": ["Name", "HostedOutboundSpamFilterPolicy", "From", "SenderDomainIs", "FromMemberOf", "Priority", "Enabled"],
-  "Set-HostedOutboundSpamFilterRule": ["Identity", "From", "SenderDomainIs", "FromMemberOf", "Priority", "Enabled"],
-  "Remove-HostedOutboundSpamFilterRule": ["Identity", "Confirm"],
-  "Enable-HostedOutboundSpamFilterRule": ["Identity"],
-  "Disable-HostedOutboundSpamFilterRule": ["Identity"]
-=======
-  "Set-MalwareFilterPolicy": ["Identity", "EnableInternalSenderAdminNotifications", "InternalSenderAdminAddress", "EnableExternalSenderAdminNotifications", "ExternalSenderAdminAddress"]
->>>>>>> b3b301e (security: implement comprehensive fixes for outbound spam filter endpoints (F1-F6))
+  "Set-HostedContentFilterPolicy": ["Identity", "MarkAsSpamEmbedTagsInHtml", "MarkAsSpamEmptyMessages", "MarkAsSpamFormTagsInHtml", "MarkAsSpamFramesInHtml", "MarkAsSpamFromAddressAuthFail", "MarkAsSpamJavaScriptInHtml", "MarkAsSpamNdrBackscatter", "MarkAsSpamObjectTagsInHtml", "MarkAsSpamSensitiveWordList", "MarkAsSpamSpfRecordHardFail", "MarkAsSpamWebBugsInHtml", "IncreaseScoreWithBizOrInfoUrls", "IncreaseScoreWithImageLinks", "IncreaseScoreWithNumericIps", "IncreaseScoreWithRedirectToOtherPort"]
 }
