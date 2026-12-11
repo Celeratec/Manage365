@@ -487,7 +487,18 @@ function Test-CIPPAccess {
                 $swPermissionEval.Stop()
                 $AccessTimings['EvaluatePermissions'] = $swPermissionEval.Elapsed.TotalMilliseconds
 
-                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget)) {
+                # AnyTenant still skips denial when only Query.tenantFilter is set (legacy).
+                # Bulk deploy handlers (Entrypoint,AnyTenant) put targets in the body under
+                # selectedTenants / tenants / tenant / tenantId / tenantFilter — those must
+                # still be scoped, otherwise customerId/defaultDomainName spoofing slips through.
+                $BodyNamedTenants = @(
+                    $Request.Body.tenantFilter
+                    $Request.Body.tenantId
+                    $Request.Body.tenant
+                    $Request.Body.tenants
+                    $Request.Body.selectedTenants
+                ).Where({ $null -ne $_ }, 'First').Count -gt 0
+                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $BodyNamedTenants)) {
                     # Say why, naming only the tenant the caller asked for and roles they hold. A tenant that
                     # does not exist reads the same as one outside every role, so this cannot list tenants.
                     $Name = $DeniedTarget.Name

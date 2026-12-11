@@ -62,15 +62,36 @@ function Get-CIPPJITAdminAllowedRoles {
         }
         $CallingUser = [PSCustomObject]@{ userRoles = $ClientRoles }
     } else {
-        # Resolve the calling user's roles, including Entra group-based roles (mirrors Invoke-ExecRestoreBackup)
+        # Resolve the calling user's roles, including Entra group-based roles (mirrors Test-CIPPAccess)
         try {
             $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json
         } catch {
             return $Denied
         }
 
+        # EasyAuth sends claims, not userDetails/userRoles. Rebuild the identity the same way
+        # Test-CIPPAccess does, otherwise a claims-shaped caller resolves to no role at all.
+        if ($CallingUser.claims -and [string]::IsNullOrWhiteSpace($CallingUser.userDetails)) {
+            $Claims = @($CallingUser.claims)
+            $Upn = ($Claims | Where-Object { $_.typ -in @('preferred_username', 'upn', 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn', 'email', 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress') } | Select-Object -First 1).val
+            if ([string]::IsNullOrWhiteSpace($Upn)) { $Upn = $Headers.'x-ms-client-principal-name' }
+            $Oid = ($Claims | Where-Object { $_.typ -in @('http://schemas.microsoft.com/identity/claims/objectidentifier', 'oid') } | Select-Object -First 1).val
+            $CallingUser = [PSCustomObject]@{
+                identityProvider = 'aad'
+                userId           = $Oid
+                userDetails      = $Upn
+                userRoles        = @('authenticated', 'anonymous')
+            }
+        }
+
+        # A user principal with no role set cannot be classified -> refuse rather than allow.
+        if (-not $CallingUser.userRoles) {
+            return $Denied
+        }
+
         if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
             $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
+            if (-not $CallingUser.userRoles) { return $Denied }
         }
     }
 

@@ -42078,12 +42078,11 @@
                 "type": "object",
                 "properties": {
                   "action": {
-                    "type": "string",
-                    "enum": [
-                      "Add",
-                      "AddTemporary",
-                      "Remove"
-                    ]
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize action to a single string. An array such as [\"Add\",\"Noop\"] makes `-in` false while `switch` still dispatches Add, which would skip the JIT gate below."
                   },
                   "displayName": {
                     "type": "string"
