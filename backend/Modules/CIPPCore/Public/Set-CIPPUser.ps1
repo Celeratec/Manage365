@@ -208,9 +208,13 @@ function Set-CIPPUser {
         if ($Aliases) {
             Write-Host ($Aliases | ConvertTo-Json)
             foreach ($Alias in $Aliases) {
-                $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body "{`"mail`": `"$Alias`"}" -Verbose
+                # Build JSON via ConvertTo-Json so caller text cannot inject extra Graph properties
+                # (e.g. passwordProfile) past the credential gate.
+                $AliasBody = @{ mail = [string]$Alias } | ConvertTo-Json -Compress
+                $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body $AliasBody -Verbose
             }
-            $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body "{`"mail`": `"$UserPrincipalName`"}" -Verbose
+            $PrimaryMailBody = @{ mail = [string]$UserPrincipalName } | ConvertTo-Json -Compress
+            $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body $PrimaryMailBody -Verbose
             Write-LogMessage -API $APIName -tenant ($UserObj.tenantFilter) -headers $Headers -message "Added Aliases to $($UserObj.DisplayName)" -Sev Info
             $Results.Add( 'Success. Added aliases to user.')
         }
@@ -276,6 +280,13 @@ function Set-CIPPUser {
             Write-Host "About to add $($UserObj.userPrincipalName) to $GroupName. Group ID is: $GroupID and type is: $GroupType"
 
             try {
+                if ("$GroupID" -match '[/?#\\]|(\.\.)') {
+                    throw "Blocked adding members to group '$GroupName': group id contains illegal path characters."
+                }
+                $ParsedGroupId = [guid]::Empty
+                if ([guid]::TryParse([string]$GroupID, [ref]$ParsedGroupId)) {
+                    $GroupID = $ParsedGroupId.ToString('D')
+                }
                 # Role-assignable groups grant directory roles via membership — same gate as Add-CIPPGroupMember.
                 $RoleAssignable = $false
                 try {
@@ -292,6 +303,9 @@ function Set-CIPPUser {
                     }
                     if ($MustRefuse) {
                         throw "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                    }
+                    if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
+                        throw "Blocked adding members to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
                     }
                 }
 
@@ -325,6 +339,14 @@ function Set-CIPPUser {
             $GroupType = $ResolvedGroupTypes[$GroupID] ?? $_.addedFields.groupType
             $GroupName = $_.label
             Write-Host "About to remove $($UserObj.userPrincipalName) from $GroupName. Group ID is: $GroupID and type is: $GroupType"
+            if ("$GroupID" -match '[/?#\\]|(\.\.)') {
+                $Results.Add("Error - Invalid group id for '$GroupName': contains illegal path characters")
+                return
+            }
+            $ParsedRemoveGroupId = [guid]::Empty
+            if ([guid]::TryParse([string]$GroupID, [ref]$ParsedRemoveGroupId)) {
+                $GroupID = $ParsedRemoveGroupId.ToString('D')
+            }
 
             try {
                 if (& $UseExchangeForGroup $_.addedFields $ResolvedGroupTypes[$GroupID]) {

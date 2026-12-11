@@ -136,6 +136,13 @@ function Invoke-ExecJITAdmin {
     $RequestedRoles = @($Request.Body.AdminRoles.value | Where-Object { $_ })
     $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
 
+    # Resolve ExpireAction once; approval rows and the expiry scheduled task must use the same value.
+    $ExpireActionValue = [string]($Request.Body.ExpireAction.value ?? $Request.Body.ExpireAction)
+    if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndGroups')) {
+        $ExpireActionValue = 'RemoveRoles'
+    }
+    $Request.Body | Add-Member -NotePropertyName ExpireAction -NotePropertyValue ([pscustomobject]@{ value = $ExpireActionValue; label = $ExpireActionValue }) -Force
+
     # Normalize userAction to a single string. An array such as [""] makes both -ne 'create' and
     # -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass.
     $UserActionRaw = $Request.Body.userAction
@@ -161,8 +168,11 @@ function Invoke-ExecJITAdmin {
 
     # A TAP for an existing account hands out that account's sign-in credential, so it needs the
     # same authorisation as a role grant — otherwise it can target a Global Administrator.
+    # Destructive expiry actions (DeleteUser/DisableUser) also need the same gate — otherwise a
+    # capped operator can schedule account deletion without the role-template / approval check.
     $TapForExistingUser = [bool]$Request.Body.UseTAP -and $UserAction -ne 'create'
-    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0 -or $TapForExistingUser) {
+    $DestructiveExpire = $ExpireActionValue -in @('DeleteUser', 'DisableUser')
+    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0 -or $TapForExistingUser -or $DestructiveExpire) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
         if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
             $ErrorMessage = 'The roles of the calling principal could not be determined, so this JIT Admin elevation cannot be authorized.'
@@ -204,7 +214,7 @@ function Invoke-ExecJITAdmin {
     }
 
     if (-not $ApprovalRequestId) {
-        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter -GroupOrTapElevation:($RequestedGroups.Count -gt 0 -or $TapForExistingUser)
+        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter -GroupOrTapElevation:($RequestedGroups.Count -gt 0 -or $TapForExistingUser -or $DestructiveExpire)
         if ($ApprovalRequirement) {
             $CallingUser = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
             # Approver-facing names must come from the ids being granted, not requester-supplied labels.
@@ -229,11 +239,6 @@ function Invoke-ExecJITAdmin {
                 '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain)
             } else {
                 [string]($Request.Body.existingUser.value)
-            }
-            # ExpireAction is what runs after the window; only the known enum values are recorded.
-            $ExpireActionValue = [string]($Request.Body.ExpireAction.value ?? $Request.Body.ExpireAction)
-            if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndGroups')) {
-                $ExpireActionValue = 'RemoveRoles'
             }
             $ApprovalRow = @{
                 PartitionKey      = 'JITAdminRequest'
@@ -509,7 +514,7 @@ function Invoke-ExecJITAdmin {
 
     $DisableTaskBody = [pscustomobject]@{
         TenantFilter  = $TenantFilter
-        Name          = "JIT Admin ($($Request.Body.ExpireAction.value)): $Username"
+        Name          = "JIT Admin ($ExpireActionValue): $Username"
         AlertComment  = if (![string]::IsNullOrWhiteSpace($Request.Body.Reason)) { "JIT Reason: $($Request.Body.Reason)" } else { $null }
         Command       = @{
             value = 'Set-CIPPUserJITAdmin'
@@ -523,7 +528,7 @@ function Invoke-ExecJITAdmin {
             Roles        = $Request.Body.AdminRoles.value
             Groups       = $Request.Body.GroupMemberships.value
             Reason       = $Request.Body.Reason
-            Action       = $Request.Body.ExpireAction.value
+            Action       = $ExpireActionValue
         }
         PostExecution = @{
             Webhook = [bool]($Request.Body.PostExecution | Where-Object -Property value -EQ 'webhook')
@@ -534,8 +539,8 @@ function Invoke-ExecJITAdmin {
         ScheduledTime = $Request.Body.EndDate
     }
     $null = Add-CIPPScheduledTask -Task $DisableTaskBody -hidden $false
-    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin $($Request.Body.ExpireAction.value) task for $Username" -Sev 'Info'
-    $Results.Add("Scheduling JIT Admin $($Request.Body.ExpireAction.value) task for $Username")
+    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin $ExpireActionValue task for $Username" -Sev 'Info'
+    $Results.Add("Scheduling JIT Admin $ExpireActionValue task for $Username")
 
     return ([HttpResponseContext]@{
             StatusCode = $StatusCode

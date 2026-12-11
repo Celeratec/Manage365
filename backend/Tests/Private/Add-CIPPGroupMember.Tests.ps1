@@ -25,6 +25,10 @@ BeforeAll {
     function Get-NormalizedError { param($message) $message }
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
     function Resolve-CIPPDirectoryId { param($Identity, $TenantFilter) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
+    function Get-CippTable { param($TableName) @{ Name = $TableName } }
+    function Get-CIPPAzDataTableEntity { param($Table, $Filter) @() }
 
     # Real helper, not a stub: correlating Exchange bulk results back to operations is the thing
     # these tests are checking, so it has to be the production implementation.

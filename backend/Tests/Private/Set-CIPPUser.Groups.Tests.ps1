@@ -21,6 +21,7 @@ BeforeAll {
     function New-GraphBulkRequest { param($Requests, $tenantid, $scope, $asapp) }
     function New-ExoRequest { param($tenantid, $cmdlet, $cmdParams, $Select, $Anchor, $UseSystemMailbox) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
     function Set-CIPPUserLicense { param($UserId, $TenantFilter, $AddLicenses, $RemoveLicenses, $Headers, $APIName) }
     function Set-CIPPCopyGroupMembers { param($Headers, $CopyFromId, $UserID, $TenantFilter) }
     function Add-CIPPAlias { param($User, $Aliases, $UserPrincipalName, $TenantFilter, $APIName, $Headers) }

@@ -383,6 +383,32 @@ function Test-CIPPAccess {
                 $Targets = [System.Collections.Generic.List[object]]::new()
                 $ExplicitTargets = $PSBoundParameters.ContainsKey('TenantFilter')
                 $GroupTarget = if ($TenantGroup -and -not $ExplicitTargets) { [PSCustomObject]@{ type = 'Group'; value = $TenantGroup; label = (Get-TenantGroups -GroupId $TenantGroup).Name } }
+                # Resolve Body/Query keys case-insensitively so TenantFilter / tenantfilter both count.
+                # Hashtables do not surface entries via PSObject.Properties — iterate Keys instead.
+                $BodyPropsEarly = @{}
+                if ($Request.Body) {
+                    if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
+                        foreach ($Key in @($Request.Body.Keys)) {
+                            $BodyPropsEarly["$Key".ToLowerInvariant()] = $Request.Body[$Key]
+                        }
+                    } else {
+                        foreach ($Prop in @($Request.Body.PSObject.Properties)) {
+                            $BodyPropsEarly[$Prop.Name.ToLowerInvariant()] = $Prop.Value
+                        }
+                    }
+                }
+                $QueryPropsEarly = @{}
+                if ($Request.Query) {
+                    if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
+                        foreach ($Key in @($Request.Query.Keys)) {
+                            $QueryPropsEarly["$Key".ToLowerInvariant()] = $Request.Query[$Key]
+                        }
+                    } else {
+                        foreach ($Prop in @($Request.Query.PSObject.Properties)) {
+                            $QueryPropsEarly[$Prop.Name.ToLowerInvariant()] = $Prop.Value
+                        }
+                    }
+                }
                 # Bulk deploy endpoints name tenants under selectedTenants / tenants / tenant, not only
                 # tenantFilter/tenantId. Include every key so a scoped role cannot bypass the check by
                 # putting an out-of-scope tenant under an unchecked field.
@@ -390,16 +416,16 @@ function Test-CIPPAccess {
                     @(, $TenantFilter)
                 } else {
                     @(
-                        ($GroupTarget ?? $Request.Query.tenantFilter),
-                        $Request.Body.tenantFilter,
-                        $Request.Query.tenantId,
-                        $Request.Query.tenant,
-                        $Request.Body.tenantId,
-                        $Request.Body.tenant,
-                        $Request.Body.customerId,
-                        $Request.Body.defaultDomainName,
-                        $Request.Body.tenants,
-                        $Request.Body.selectedTenants
+                        ($GroupTarget ?? $QueryPropsEarly['tenantfilter']),
+                        $BodyPropsEarly['tenantfilter'],
+                        $QueryPropsEarly['tenantid'],
+                        $QueryPropsEarly['tenant'],
+                        $BodyPropsEarly['tenantid'],
+                        $BodyPropsEarly['tenant'],
+                        $BodyPropsEarly['customerid'],
+                        $BodyPropsEarly['defaultdomainname'],
+                        $BodyPropsEarly['tenants'],
+                        $BodyPropsEarly['selectedtenants']
                     )
                 }
                 foreach ($Named in $Sources) {
@@ -487,25 +513,43 @@ function Test-CIPPAccess {
                         break
                     }
                 }
+
+                # AnyTenant with no named tenant: empty filter is in-scope for every role by design
+                # for non-tenant endpoints. For AnyTenant, a tenant-scoped-only caller must not get
+                # a free pass — require at least one granting role that includes AllTenants.
+                # Skip when -TenantFilter was passed explicitly (Assert-CippTenantAccess with an
+                # empty list is vacuous — zero tenants to authorise).
+                if ($TenantAllowed -and $Functionality -match 'AnyTenant' -and -not $ExplicitTargets -and
+                    $Targets.Count -eq 1 -and [string]::IsNullOrWhiteSpace($Targets[0].Id)) {
+                    $HasAllTenantsGrant = $GrantingRoles.Where({
+                            ($_.BlockedTenants | Measure-Object).Count -eq 0 -and $_.AllowedTenants -contains 'AllTenants'
+                        }, 'First').Count -gt 0
+                    if (-not $HasAllTenantsGrant) {
+                        $TenantAllowed = $false
+                        $DeniedTarget = [PSCustomObject]@{ Id = 'AllTenants'; IsGroup = $false; Name = 'all tenants'; Selector = $false }
+                    }
+                }
                 $swPermissionEval.Stop()
                 $AccessTimings['EvaluatePermissions'] = $swPermissionEval.Elapsed.TotalMilliseconds
 
                 # AnyTenant still scopes when the request names a tenant under body keys or
                 # Query.tenantFilter / Query.tenant / Query.tenantId (Custom tests, bulk deploy,
-                # ListExternalTenantInfo).
-                $NamedTenantsForceScope = @(
-                    $Request.Body.tenantFilter
-                    $Request.Body.tenantId
-                    $Request.Body.tenant
-                    $Request.Body.customerId
-                    $Request.Body.defaultDomainName
-                    $Request.Body.tenants
-                    $Request.Body.selectedTenants
-                    $Request.Query.tenantFilter
-                    $Request.Query.tenant
-                    $Request.Query.tenantId
-                ).Where({ $null -ne $_ }, 'First').Count -gt 0
-                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $NamedTenantsForceScope)) {
+                # ListExternalTenantInfo). Case-insensitive keys already collected above.
+                $ForceScopeKeyNames = @(
+                    'tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname',
+                    'tenants', 'selectedtenants'
+                )
+                $NamedTenantsForceScope = $false
+                foreach ($KeyName in $ForceScopeKeyNames) {
+                    if (($BodyPropsEarly.ContainsKey($KeyName) -and $null -ne $BodyPropsEarly[$KeyName]) -or
+                        ($QueryPropsEarly.ContainsKey($KeyName) -and $null -ne $QueryPropsEarly[$KeyName])) {
+                        $NamedTenantsForceScope = $true
+                        break
+                    }
+                }
+                # AnyTenant still scopes when a tenant is named, or when the unscoped AnyTenant
+                # check above denied a tenant-scoped-only caller (DeniedTarget = AllTenants).
+                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $NamedTenantsForceScope -or ($DeniedTarget -and $DeniedTarget.Id -eq 'AllTenants'))) {
                     # Say why, naming only the tenant the caller asked for and roles they hold. A tenant that
                     # does not exist reads the same as one outside every role, so this cannot list tenants.
                     $Name = $DeniedTarget.Name

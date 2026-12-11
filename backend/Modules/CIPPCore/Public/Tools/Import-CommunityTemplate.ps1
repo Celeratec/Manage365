@@ -61,10 +61,14 @@ function Import-CommunityTemplate {
                 $NewJSON = $Template.JSON
             }
 
-            # Check for existing object
+            # Check for existing object — only update rows that already came from this community
+            # source. A caller-chosen RowKey must not overwrite a locally authored / deployed row.
             $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$($Template.RowKey)' and PartitionKey eq '$($Template.PartitionKey)'" -ErrorAction SilentlyContinue
 
             if ($Existing) {
+                if ([string]::IsNullOrWhiteSpace($Existing.Source) -or ($Source -and $Existing.Source -ne $Source)) {
+                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is not owned by source '$Source'."
+                }
                 # This write is a full replace keyed on RowKey, so an unchanged repo file would
                 # silently revert edits made in CIPP. Only write when the SHA moved, or when -Force
                 # makes the overwrite explicit.
@@ -76,8 +80,10 @@ function Import-CommunityTemplate {
 
                 # Package membership is assigned in CIPP and never carried in the repo file, so the
                 # replace has to bring it across or the template drops out of its package.
-                if ($Existing.Package -and -not $Template.Package) {
+                if ($Existing.Package) {
                     $Template | Add-Member -MemberType NoteProperty -Name Package -Value $Existing.Package -Force
+                } else {
+                    $Template.PSObject.Properties.Remove('Package')
                 }
 
                 if ($Existing.PartitionKey -eq 'StandardsTemplateV2') {
@@ -87,11 +93,19 @@ function Import-CommunityTemplate {
                     } else {
                         $ExistingJSON = $Existing.JSON
                     }
-                    # Extract existing tenantFilter and excludedTenants
-                    $tenantFilter = $ExistingJSON.tenantFilter
-                    $excludedTenants = $ExistingJSON.excludedTenants
-                    $NewJSON.tenantFilter = $tenantFilter
-                    $NewJSON.excludedTenants = $excludedTenants
+                    # Keep the tenant selection that operators already configured in CIPP — never
+                    # adopt a caller-/repo-supplied tenantFilter that would deploy to every customer.
+                    $NewJSON.tenantFilter = $ExistingJSON.tenantFilter
+                    $NewJSON.excludedTenants = $ExistingJSON.excludedTenants
+                }
+            } else {
+                # New community row: mint a fresh key and clear package/tenant selection so the
+                # import cannot attach to a standards package or deploy on import.
+                $Template | Add-Member -MemberType NoteProperty -Name RowKey -Value ([guid]::NewGuid().ToString()) -Force
+                $Template.PSObject.Properties.Remove('Package')
+                if ($PartitionKey -eq 'StandardsTemplateV2') {
+                    $NewJSON | Add-Member -NotePropertyName tenantFilter -NotePropertyValue @() -Force
+                    $NewJSON | Add-Member -NotePropertyName excludedTenants -NotePropertyValue @() -Force
                 }
             }
 

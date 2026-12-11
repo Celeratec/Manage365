@@ -69,11 +69,8 @@ function Invoke-ExecRoleAssignment {
         }
     }
 
-    $RoleLabels = if ($Request.Body.roles.label) {
-        $Request.Body.roles | ForEach-Object { $_.label }
-    } else {
-        @($Request.Body.roles)
-    }
+    # Normalize role ids to canonical GUID strings for Graph URLs and comparisons.
+    $Roles = @($Roles | ForEach-Object { if ($_) { ([guid]$_).ToString('D') } })
 
     # Apply the same JIT Role Template allow-list and approval gate that ExecJITAdmin uses, so
     # this direct assignment path cannot grant privileged roles the JIT policy would refuse.
@@ -90,11 +87,9 @@ function Invoke-ExecRoleAssignment {
         if ($AllowedRoles.Restricted) {
             $ForbiddenRoles = @($Roles | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
             if ($ForbiddenRoles.Count -gt 0) {
-                $ForbiddenLabels = @($Request.Body.roles | Where-Object { $ForbiddenRoles -contains ($_.value ?? $_) } | ForEach-Object { $_.label ?? $_.value ?? $_ })
-                if ($ForbiddenLabels.Count -eq 0) { $ForbiddenLabels = $ForbiddenRoles }
                 return [HttpResponseContext]@{
                     StatusCode = [HttpStatusCode]::Forbidden
-                    Body       = @{ 'Results' = @("You are not permitted to assign the following role(s): $($ForbiddenLabels -join ', ')") }
+                    Body       = @{ 'Results' = @("You are not permitted to assign the following role(s): $($ForbiddenRoles -join ', ')") }
                 }
             }
         }
@@ -126,8 +121,10 @@ function Invoke-ExecRoleAssignment {
                         }
                     }
                 }
-                $RoleNames = ($RoleLabels -join ', ')
-                $Message = "Successfully assigned roles ($RoleNames) to $DisplayName ($UserPrincipalName)"
+                # Audit text from the ids sent to Graph and the account Graph resolved — not labels.
+                $RoleNames = ($Roles -join ', ')
+                $AuditTarget = "$($UserObj.displayName) ($($UserObj.userPrincipalName))"
+                $Message = "Successfully assigned roles ($RoleNames) to $AuditTarget"
                 $Results.Add($Message)
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Info'
             }
@@ -140,8 +137,9 @@ function Invoke-ExecRoleAssignment {
                         throw $RoleError
                     }
                 }
-                $RoleNames = ($RoleLabels -join ', ')
-                $Message = "Successfully removed roles ($RoleNames) from $DisplayName ($UserPrincipalName)"
+                $RoleNames = ($Roles -join ', ')
+                $AuditTarget = "$($UserObj.displayName) ($($UserObj.userPrincipalName))"
+                $Message = "Successfully removed roles ($RoleNames) from $AuditTarget"
                 $Results.Add($Message)
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Info'
             }
@@ -164,7 +162,7 @@ function Invoke-ExecRoleAssignment {
 
                 $RemoveTaskBody = [pscustomobject]@{
                     TenantFilter  = $TenantFilter
-                    Name          = "Role Assignment (Remove): $UserPrincipalName"
+                    Name          = "Role Assignment (Remove): $($UserObj.userPrincipalName)"
                     Command       = @{
                         value = 'Invoke-ExecRoleAssignment'
                         label = 'Invoke-ExecRoleAssignment'
@@ -173,9 +171,9 @@ function Invoke-ExecRoleAssignment {
                         Body = @{
                             tenantFilter      = $TenantFilter
                             userId            = $UserObj.id
-                            userPrincipalName = $UserPrincipalName
-                            displayName       = $DisplayName
-                            roles             = $Request.Body.roles
+                            userPrincipalName = $UserObj.userPrincipalName
+                            displayName       = $UserObj.displayName
+                            roles             = @($Roles)
                             action            = 'Remove'
                             reason            = "Scheduled removal - $Reason"
                         }
@@ -189,8 +187,9 @@ function Invoke-ExecRoleAssignment {
                 }
                 $null = Add-CIPPScheduledTask -Task $RemoveTaskBody -hidden $false
 
-                $RoleNames = ($RoleLabels -join ', ')
-                $Message = "Successfully assigned temporary roles ($RoleNames) to $DisplayName ($UserPrincipalName). Roles will be removed on $($Expiration.ToString('g')). Reason: $Reason"
+                $RoleNames = ($Roles -join ', ')
+                $AuditTarget = "$($UserObj.displayName) ($($UserObj.userPrincipalName))"
+                $Message = "Successfully assigned temporary roles ($RoleNames) to $AuditTarget. Roles will be removed on $($Expiration.ToString('g')). Reason: $Reason"
                 $Results.Add($Message)
                 Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Info'
             }

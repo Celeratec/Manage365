@@ -61,6 +61,37 @@ function Set-CIPPUserJITAdmin {
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
             throw $Message
         }
+
+        # Role and group ids are pasted into Graph paths — reject anything that is not a GUID.
+        $InvalidGrantIds = [System.Collections.Generic.List[string]]::new()
+        $NormalizedRoles = [System.Collections.Generic.List[string]]::new()
+        $NormalizedGroups = [System.Collections.Generic.List[string]]::new()
+        foreach ($RoleCandidate in @($Roles)) {
+            if (-not $RoleCandidate) { continue }
+            $Parsed = [guid]::Empty
+            if (-not [guid]::TryParse([string]$RoleCandidate, [ref]$Parsed)) {
+                $InvalidGrantIds.Add([string]$RoleCandidate)
+            } else {
+                $NormalizedRoles.Add($Parsed.ToString('D'))
+            }
+        }
+        foreach ($GroupCandidate in @($Groups)) {
+            if (-not $GroupCandidate) { continue }
+            $Parsed = [guid]::Empty
+            if (-not [guid]::TryParse([string]$GroupCandidate, [ref]$Parsed)) {
+                $InvalidGrantIds.Add([string]$GroupCandidate)
+            } else {
+                $NormalizedGroups.Add($Parsed.ToString('D'))
+            }
+        }
+        if ($InvalidGrantIds.Count -gt 0) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): role/group id(s) must be GUIDs ($($InvalidGrantIds -join ', '))"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+        $Roles = @($NormalizedRoles)
+        $Groups = @($NormalizedGroups)
+
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
         if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
             $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): calling principal roles could not be determined"

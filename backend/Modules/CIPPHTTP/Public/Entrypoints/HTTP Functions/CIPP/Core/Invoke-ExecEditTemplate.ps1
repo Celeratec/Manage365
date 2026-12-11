@@ -19,6 +19,70 @@ function Invoke-ExecEditTemplate {
             throw [System.ArgumentException]::new("Type must be a single non-empty string (arrays are not accepted).")
         }
 
+        # CIPP.Core.ReadWrite alone must not rewrite another team's policy templates. Require
+        # the same permission the dedicated writer for that partition uses (or superadmin).
+        # Checked before the Intune branch so IntuneTemplate cannot skip the map.
+        $PartitionRequiredPermission = @{
+            'IntuneTemplate'                     = 'Endpoint.MEM.ReadWrite'
+            'CATemplate'                         = 'Tenant.ConditionalAccess.ReadWrite'
+            'TransportTemplate'                  = 'Exchange.TransportRule.ReadWrite'
+            'ExConnectorTemplate'                = 'Exchange.Connector.ReadWrite'
+            'ContactTemplate'                    = 'Exchange.Contact.ReadWrite'
+            'GroupTemplate'                      = 'Identity.Group.ReadWrite'
+            'AppTemplate'                        = 'Tenant.Application.ReadWrite'
+            'SharePointTemplate'                 = 'Sharepoint.Site.ReadWrite'
+            'AssignmentFilterTemplate'           = 'Endpoint.MEM.ReadWrite'
+            'IntuneReusableSettingTemplate'      = 'Endpoint.MEM.ReadWrite'
+            'DlpCompliancePolicyTemplate'        = 'Exchange.Compliance.ReadWrite'
+            'RetentionCompliancePolicyTemplate'  = 'Exchange.Compliance.ReadWrite'
+            'SensitivityLabelTemplate'           = 'Exchange.Compliance.ReadWrite'
+            'SensitiveInfoTypeTemplate'          = 'Exchange.Compliance.ReadWrite'
+            'UserDefaultTemplate'                = 'Identity.User.ReadWrite'
+            'ReportBuilderTemplate'              = 'CIPP.AppSettings.ReadWrite'
+            'BaselineTemplate'                   = 'Tenant.Standards.ReadWrite'
+            'CustomTest'                         = 'CIPP.AppSettings.ReadWrite'
+            'Other'                              = 'CIPP.SuperAdmin.ReadWrite'
+        }
+        $EditablePartitions = @(
+            'IntuneTemplate'
+            'CATemplate'
+            'TransportTemplate'
+            'ExConnectorTemplate'
+            'GroupTemplate'
+            'AppTemplate'
+            'ContactTemplate'
+            'SharePointTemplate'
+            'AssignmentFilterTemplate'
+            'IntuneReusableSettingTemplate'
+            'DlpCompliancePolicyTemplate'
+            'RetentionCompliancePolicyTemplate'
+            'SensitivityLabelTemplate'
+            'SensitiveInfoTypeTemplate'
+            'UserDefaultTemplate'
+            'ReportBuilderTemplate'
+            'BaselineTemplate'
+            'CustomTest'
+            'Other'
+        )
+        if ($Type -notin $EditablePartitions) {
+            throw [System.UnauthorizedAccessException]::new("PartitionKey '$Type' cannot be edited through ExecEditTemplate. Use the dedicated management endpoint.")
+        }
+        $RequiredPermission = $PartitionRequiredPermission[$Type]
+        $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
+        if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
+            $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
+        }
+        $IsSuperAdmin = $CallingUser.userRoles -contains 'superadmin' -or $CallingUser.userRoles -contains 'admin'
+        if (-not $IsSuperAdmin -and $RequiredPermission) {
+            $PermissionSets = @(foreach ($RoleName in @($CallingUser.userRoles)) {
+                    try { Get-CIPPRolePermissions -RoleName $RoleName } catch { $null }
+                }) | Where-Object { $_ }
+            $HasRequired = @($PermissionSets | Where-Object { @($_.Permissions) -contains $RequiredPermission }).Count -gt 0
+            if (-not $HasRequired) {
+                throw [System.UnauthorizedAccessException]::new("Editing '$Type' requires $RequiredPermission (or admin/superadmin).")
+            }
+        }
+
         if ($Type -eq 'IntuneTemplate') {
             Write-Host 'Intune Template'
             $SafeGUID = ConvertTo-CIPPODataFilterValue -Value $GUID -Type String
@@ -78,68 +142,6 @@ function Invoke-ExecEditTemplate {
             }
             Set-CIPPIntuneTemplate @IntuneTemplate
         } else {
-            # Only the template types this generic editor is meant to save may be written here.
-            # Unknown or policy partitions (JIT/PIM/standards/app-approval) use dedicated writers.
-            $EditablePartitions = @(
-                'CATemplate'
-                'TransportTemplate'
-                'ExConnectorTemplate'
-                'GroupTemplate'
-                'AppTemplate'
-                'ContactTemplate'
-                'SharePointTemplate'
-                'AssignmentFilterTemplate'
-                'IntuneReusableSettingTemplate'
-                'DlpCompliancePolicyTemplate'
-                'RetentionCompliancePolicyTemplate'
-                'SensitivityLabelTemplate'
-                'SensitiveInfoTypeTemplate'
-                'UserDefaultTemplate'
-                'ReportBuilderTemplate'
-                'BaselineTemplate'
-                'CustomTest'
-                'Other'
-            )
-            if ($Type -notin $EditablePartitions) {
-                throw [System.UnauthorizedAccessException]::new("PartitionKey '$Type' cannot be edited through ExecEditTemplate. Use the dedicated management endpoint.")
-            }
-            # CIPP.Core.ReadWrite alone must not rewrite another team's policy templates. Require
-            # the same permission the dedicated writer for that partition uses (or superadmin).
-            $PartitionRequiredPermission = @{
-                'CATemplate'                         = 'Tenant.ConditionalAccess.ReadWrite'
-                'TransportTemplate'                  = 'Exchange.TransportRule.ReadWrite'
-                'ExConnectorTemplate'                = 'Exchange.Connector.ReadWrite'
-                'ContactTemplate'                    = 'Exchange.Contact.ReadWrite'
-                'GroupTemplate'                      = 'Identity.Group.ReadWrite'
-                'AppTemplate'                        = 'Tenant.Application.ReadWrite'
-                'SharePointTemplate'                 = 'Sharepoint.Site.ReadWrite'
-                'AssignmentFilterTemplate'           = 'Endpoint.MEM.ReadWrite'
-                'IntuneReusableSettingTemplate'      = 'Endpoint.MEM.ReadWrite'
-                'DlpCompliancePolicyTemplate'        = 'Exchange.Compliance.ReadWrite'
-                'RetentionCompliancePolicyTemplate'  = 'Exchange.Compliance.ReadWrite'
-                'SensitivityLabelTemplate'           = 'Exchange.Compliance.ReadWrite'
-                'SensitiveInfoTypeTemplate'          = 'Exchange.Compliance.ReadWrite'
-                'UserDefaultTemplate'                = 'Identity.User.ReadWrite'
-                'ReportBuilderTemplate'              = 'CIPP.AppSettings.ReadWrite'
-                'BaselineTemplate'                   = 'Tenant.Standards.ReadWrite'
-                'CustomTest'                         = 'CIPP.AppSettings.ReadWrite'
-                'Other'                              = 'CIPP.SuperAdmin.ReadWrite'
-            }
-            $RequiredPermission = $PartitionRequiredPermission[$Type]
-            $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
-            if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
-                $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
-            }
-            $IsSuperAdmin = $CallingUser.userRoles -contains 'superadmin' -or $CallingUser.userRoles -contains 'admin'
-            if (-not $IsSuperAdmin -and $RequiredPermission) {
-                $PermissionSets = @(foreach ($RoleName in @($CallingUser.userRoles)) {
-                        try { Get-CIPPRolePermissions -RoleName $RoleName } catch { $null }
-                    }) | Where-Object { $_ }
-                $HasRequired = @($PermissionSets | Where-Object { @($_.Permissions) -contains $RequiredPermission }).Count -gt 0
-                if (-not $HasRequired) {
-                    throw [System.UnauthorizedAccessException]::new("Editing '$Type' requires $RequiredPermission (or admin/superadmin).")
-                }
-            }
             $Entity = @{
                 JSON         = "$JSON"
                 RowKey       = "$GUID"

@@ -117,6 +117,11 @@ function Invoke-EditGroup {
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddMembers = @()
+            } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
+                $BlockedMsg = "Blocked adding members to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
+                $Results.Add("Error - $BlockedMsg")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                $AddMembers = @()
             }
         }
         foreach ($AddMemberItem in $AddMembers) {
@@ -186,6 +191,22 @@ function Invoke-EditGroup {
 
     $AddDevices = @($UserObj.AddDevice | Where-Object { $_ })
     if ($AddDevices.Count -gt 0) {
+        # Role-assignable groups grant directory roles via membership — refuse device adds for
+        # template-restricted callers the same way AddMembers is gated.
+        if ([bool]$OrgGroup.isAssignableToRole) {
+            $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+            if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                $BlockedMsg = "Blocked adding devices to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                $Results.Add("Error - $BlockedMsg")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                $AddDevices = @()
+            } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
+                $BlockedMsg = "Blocked adding devices to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
+                $Results.Add("Error - $BlockedMsg")
+                Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                $AddDevices = @()
+            }
+        }
         foreach ($DeviceItem in $AddDevices) {
             $Device = $DeviceItem
             try {

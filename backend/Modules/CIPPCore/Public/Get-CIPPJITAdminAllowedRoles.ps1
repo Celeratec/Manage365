@@ -87,25 +87,27 @@ function Get-CIPPJITAdminAllowedRoles {
             }
         }
 
-        # A user principal with no role set cannot be classified -> refuse rather than allow.
-        if (-not $CallingUser.userRoles) {
+        # Never trust userRoles from the Headers blob — a scheduled task can forge admin/editor.
+        # Always re-resolve from directory/cache via userDetails/userId.
+        if ([string]::IsNullOrWhiteSpace($CallingUser.userDetails) -and [string]::IsNullOrWhiteSpace($CallingUser.userId)) {
             return $Denied
         }
-
+        $CallingUser = Test-CIPPAccessUserRole -User ([PSCustomObject]@{
+                identityProvider = 'aad'
+                userId           = $CallingUser.userId
+                userDetails      = $CallingUser.userDetails
+                userRoles        = @('authenticated', 'anonymous')
+            })
+        if (-not $CallingUser.userRoles) { return $Denied }
+        # Test-CIPPAccessUserRole returns the EasyAuth placeholder pair when group lookup fails.
+        # That pair is truthy but not a real role set — treat it as unresolved.
         if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
-            $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
-            if (-not $CallingUser.userRoles) { return $Denied }
-            # Test-CIPPAccessUserRole returns the EasyAuth placeholder pair when group lookup fails.
-            # That pair is truthy but not a real role set — treat it as unresolved.
-            if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
-                return $Denied
-            }
+            return $Denied
         }
     }
 
     # admin/superadmin people are unaffected by custom roles (CIPP convention) -> never restricted.
-    # Do not apply that exemption to API clients: a capped operator must not mint an admin client
-    # and inherit Unrestricted from the base-role short-circuit.
+    # Do not apply that exemption to API clients.
     if (-not $IsApiClient -and ($CallingUser.userRoles -contains 'admin' -or $CallingUser.userRoles -contains 'superadmin')) {
         return $Unrestricted
     }
