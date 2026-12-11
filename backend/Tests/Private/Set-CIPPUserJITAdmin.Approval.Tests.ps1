@@ -5,6 +5,8 @@ BeforeAll {
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/ConvertTo-CIPPODataFilterValue.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Get-CIPPHeaderPrincipalHash.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Set-CIPPUserJITAdmin.ps1')
 
     $RequestId = '11111111-1111-1111-1111-111111111111'
@@ -70,5 +72,33 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
         $Groups.Groups = @('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
         $Groups.Roles = @()
         { Set-CIPPUserJITAdmin @Groups -WhatIf } | Should -Throw '*group membership elevation*'
+    }
+
+    Context 'running inside a scheduled task' {
+        BeforeEach {
+            $script:CippScheduledTaskIdStorage = [System.Threading.AsyncLocal[string]]::new()
+            $script:CippScheduledTaskIdStorage.Value = "task-1'"
+        }
+        AfterEach {
+            $script:CippScheduledTaskIdStorage = $null
+        }
+
+        It 'refuses replayed headers when the task has no creating principal' {
+            Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ RowKey = "task-1'" } } -ParameterFilter { $Filter -like "*PartitionKey eq 'ScheduledTask'*" }
+            { Set-CIPPUserJITAdmin @Grant -ApprovalRequestId $RequestId -WhatIf } | Should -Throw '*no verified creating principal*'
+            Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Filter -like "*RowKey eq 'task-1'''*" }
+        }
+
+        It 'refuses replayed headers that differ from the creating principal' {
+            $OtherHash = Get-CIPPHeaderPrincipalHash -Headers @{ 'x-ms-client-principal' = 'other' }
+            Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ CreatingPrincipalHash = $OtherHash } } -ParameterFilter { $Filter -like "*PartitionKey eq 'ScheduledTask'*" }
+            { Set-CIPPUserJITAdmin @Grant -ApprovalRequestId $RequestId -WhatIf } | Should -Throw '*no verified creating principal*'
+        }
+
+        It 'trusts replayed headers that match the creating principal' {
+            $Hash = Get-CIPPHeaderPrincipalHash -Headers $Headers
+            Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ CreatingPrincipalHash = $Hash } } -ParameterFilter { $Filter -like "*PartitionKey eq 'ScheduledTask'*" }
+            { Set-CIPPUserJITAdmin @Grant -ApprovalRequestId $RequestId -WhatIf } | Should -Not -Throw
+        }
     }
 }

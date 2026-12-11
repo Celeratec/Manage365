@@ -182,7 +182,27 @@ function Invoke-ExecJITAdmin {
                     Body       = @{'Results' = @($ErrorMessage) }
                 })
         }
+        # Same write-path requirement as Set-CIPPUserJITAdmin: a scheduler-only role without a JIT
+        # template must not grant roles, mint a TAP or schedule account deletion/disable.
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            $ErrorMessage = 'You do not hold Identity.Role.ReadWrite, so this JIT Admin elevation cannot be authorized.'
+            Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::Forbidden
+                    Body       = @{'Results' = @($ErrorMessage) }
+                })
+        }
         if ($AllowedRoles.Restricted) {
+            # Deleting or disabling an account CIPP just created is routine cleanup; doing it to an
+            # existing account (possibly a Global Administrator) is not something a capped operator may schedule.
+            if ($DestructiveExpire -and $UserAction -ne 'create') {
+                $ErrorMessage = "Expiry action '$ExpireActionValue' on an existing user is not permitted for callers restricted by a JIT Role Template."
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
             if ($RequestedGroups.Count -gt 0) {
                 $ErrorMessage = 'Group membership elevation is not permitted for callers restricted by a JIT Role Template.'
                 Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
@@ -499,15 +519,28 @@ function Invoke-ExecJITAdmin {
             Push    = [bool]($Request.Body.PostExecution | Where-Object -Property value -EQ 'Push')
         }
     }
+    # Live headers let Add-CIPPScheduledTask stamp the creating principal, which
+    # Set-CIPPUserJITAdmin requires before it trusts the replayed Headers at run time.
+    $EnableTaskResult = if ($StartsLater) {
+        Add-CIPPScheduledTask -Task $TaskBody -hidden $false -Headers $Headers
+    } else {
+        Add-CIPPScheduledTask -Task $TaskBody -hidden $false -RunNow -Headers $Headers
+    }
+    if ("$EnableTaskResult" -like 'Error*') {
+        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Could not schedule JIT Admin enable task for $Username`: $EnableTaskResult" -Sev 'Error'
+        $Results.Add("Failed to schedule JIT Admin enable task for $Username`: $EnableTaskResult")
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{'Results' = @($Results) }
+            })
+    }
     if ($StartsLater) {
-        Add-CIPPScheduledTask -Task $TaskBody -hidden $false
         if ($UserAction -ne 'create') {
             Set-CIPPUserJITAdminProperties -TenantFilter $TenantFilter -UserId $Request.Body.existingUser.value -Expiration $Expiration -StartDate $Start -Reason $Request.Body.Reason -CreatedBy (([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails)
         }
         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin enable task for $Username" -Sev 'Info'
         $Results.Add("Scheduling JIT Admin enable task for $Username")
     } else {
-        $null = Add-CIPPScheduledTask -Task $TaskBody -hidden $false -RunNow
         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Queued JIT Admin enable task for $Username to run now" -Sev 'Info'
         $Results.Add("Queued JIT Admin enable task for $Username to run now")
     }

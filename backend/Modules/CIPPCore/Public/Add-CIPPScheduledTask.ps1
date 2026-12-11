@@ -139,8 +139,10 @@ function Add-CIPPScheduledTask {
                 }
             }
 
+            $CreatingPrincipalHash = $null
             if ($Headers) {
                 $Parameters.Headers = $Headers | Select-Object -Property 'x-forwarded-for', 'x-ms-client-principal', 'x-ms-client-principal-idp', 'x-ms-client-principal-name'
+                $CreatingPrincipalHash = Get-CIPPHeaderPrincipalHash -Headers $Parameters.Headers
             }
 
             $AdditionalProperties = [System.Collections.Hashtable]@{}
@@ -261,6 +263,12 @@ function Add-CIPPScheduledTask {
 
             if ($task.Tag) {
                 $entity['Tag'] = [string]$task.Tag
+            }
+
+            # Only stamped from live request headers, never from task input; commands that act on the
+            # replayed Headers (Set-CIPPUserJITAdmin) refuse tasks where the two do not match.
+            if ($CreatingPrincipalHash) {
+                $entity['CreatingPrincipalHash'] = [string]$CreatingPrincipalHash
             }
 
             if ($Task.RowKey) {

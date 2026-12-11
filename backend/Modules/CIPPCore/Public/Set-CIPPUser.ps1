@@ -98,11 +98,30 @@ function Set-CIPPUser {
                 $BodyToShip | Add-Member -NotePropertyName $Prop -NotePropertyValue $null -Force
             }
         }
-        # Never let defaultAttributes/customData inject credential fields into the PATCH body.
-        $BlockedProfileProps = @('password', 'passwordProfile', 'passwordPolicies')
+        # defaultAttributes/customData may only add profile fields or tenant extension attributes.
+        # Anything else (passwordProfile, accountEnabled, identities, onPremisesImmutableId,
+        # key/password credentials, ...) is dropped before the PATCH.
+        $MergeableProfileProps = @(
+            'givenName', 'surname', 'displayName', 'department', 'jobTitle', 'mobilePhone',
+            'streetAddress', 'city', 'state', 'postalCode', 'country', 'companyName', 'usageLocation',
+            'mailNickname', 'otherMails', 'businessPhones',
+            # Preferences > "Added Attributes when creating a new user" (defaultAttributes)
+            'consentProvidedForMinor', 'employeeId', 'employeeHireDate', 'employeeLeaveDateTime',
+            'employeeType', 'faxNumber', 'legalAgeGroupClassification', 'officeLocation', 'showInAddressList'
+        )
+        $IsMergeableProfileProp = {
+            param([string]$Name)
+            if ($Name -in $MergeableProfileProps) { return $true }
+            # Directory extensions (extension_<appId>_<name>) and schema extensions (<prefix>_<name>[.<prop>]);
+            # CIPP's own JIT schema extension is never writable from here.
+            (($Name -match '^extension_[0-9a-fA-F]{32}_\w+$') -or ($Name -match '^[A-Za-z0-9]+_[A-Za-z0-9]+(\.[A-Za-z0-9]+)?$')) -and $Name -notmatch 'cippUser'
+        }
         if ($UserObj.defaultAttributes) {
             $UserObj.defaultAttributes | Get-Member -MemberType NoteProperty | ForEach-Object {
-                if ($_.Name -in $BlockedProfileProps) { return }
+                if (-not (& $IsMergeableProfileProp $_.Name)) {
+                    Write-Warning "Edit user: ignoring non-allowlisted defaultAttributes property '$($_.Name)'"
+                    return
+                }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.defaultAttributes.$($_.Name).value)) {
                     Write-Host "Editing user and adding $($_.Name) with value $($UserObj.defaultAttributes.$($_.Name).value)"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.defaultAttributes.$($_.Name).value -Force
@@ -111,7 +130,10 @@ function Set-CIPPUser {
         }
         if ($UserObj.customData) {
             $UserObj.customData | Get-Member -MemberType NoteProperty | ForEach-Object {
-                if ($_.Name -in $BlockedProfileProps) { return }
+                if (-not (& $IsMergeableProfileProp $_.Name)) {
+                    Write-Warning "Edit user: ignoring non-allowlisted customData property '$($_.Name)'"
+                    return
+                }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.customData.$($_.Name))) {
                     Write-Host "Editing user and adding custom data $($_.Name) with value $($UserObj.customData.$($_.Name))"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.customData.$($_.Name) -Force
@@ -348,7 +370,14 @@ function Set-CIPPUser {
                     $null = New-ExoRequest -tenantid $UserObj.tenantFilter -cmdlet 'Remove-DistributionGroupMember' -cmdParams $params -UseSystemMailbox $true
                 } else {
                     Write-Host 'Removing From group via Graph'
-                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/$($UserObj.id)/`$ref" -tenantid $UserObj.tenantFilter -type DELETE
+                    $ParsedRemoveUserId = [guid]::Empty
+                    if (-not [guid]::TryParse([string]$UserObj.id, [ref]$ParsedRemoveUserId)) {
+                        throw 'User id must be a valid GUID to remove group membership via Graph.'
+                    }
+                    if ($ParsedRemoveGroupId -eq [guid]::Empty) {
+                        throw 'Group id must be a valid GUID to remove group membership via Graph.'
+                    }
+                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/$($ParsedRemoveUserId.ToString('D'))/`$ref" -tenantid $UserObj.tenantFilter -type DELETE
                 }
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Removed $($UserObj.DisplayName) from $GroupName group" -Sev Info
                 $Results.Add("Success. $($UserObj.DisplayName) has been removed from $GroupName")

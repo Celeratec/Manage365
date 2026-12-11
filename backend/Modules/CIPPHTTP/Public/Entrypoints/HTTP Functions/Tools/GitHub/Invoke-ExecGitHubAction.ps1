@@ -56,6 +56,10 @@ function Invoke-ExecGitHubAction {
         }
         'ImportTemplate' {
             try {
+                # The template body comes from the caller, not a repository, so it cannot claim
+                # ownership of an existing repository-sourced row. ExecCommunityRepo derives Source
+                # from the repository it fetched the file from.
+                $SplatParams.Remove('Source')
                 $Results = Import-CommunityTemplate @SplatParams
                 $ResultText = if ($Results -is [string]) { $Results } elseif ($Results.resultText) { $Results.resultText } else { 'Template imported' }
                 Write-LogMessage -headers $Headers -API $APIName -tenant 'Global' -message $ResultText -Sev 'Info'

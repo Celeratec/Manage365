@@ -348,6 +348,21 @@ function Invoke-EditGroup {
     $RemoveMembers = $UserObj.RemoveMember
     try {
         if ($RemoveMembers) {
+            # Removing members from a privileged group can strip other admins' access — same gate as adds.
+            if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $TenantId) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                    $BlockedMsg = "Blocked removing members from privileged group '$GroupName': caller is restricted by a JIT Role Template."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $BlockedMsg -Sev 'Alert'
+                    $RemoveMembers = @()
+                } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
+                    $BlockedMsg = "Blocked removing members from privileged group '$GroupName': this membership change requires an approved JIT Admin request."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $BlockedMsg -Sev 'Alert'
+                    $RemoveMembers = @()
+                }
+            }
             $RemoveMembers | ForEach-Object {
                 $Member = $_.addedFields.userPrincipalName ?? $_.value
                 $MemberID = $_.value
@@ -367,10 +382,17 @@ function Invoke-EditGroup {
                             OperationGuid = $RemoveMemberGuid
                         })
                 } else {
+                    $ParsedRemoveMemberId = [guid]::Empty
+                    if (-not [guid]::TryParse([string]$MemberID, [ref]$ParsedRemoveMemberId)) {
+                        $Results.Add("Error - Invalid member identifier for $Member`: must be a valid GUID for Graph API")
+                        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message "Invalid member identifier for $Member" -Sev 'Error'
+                        return
+                    }
+                    $MemberID = $ParsedRemoveMemberId.ToString('D')
                     $BulkRequests.Add(@{
                             id     = "removeMember-$Member"
                             method = 'DELETE'
-                            url    = "groups/$($GroupId)/members/$MemberID/`$ref"
+                            url    = "groups/$($CanonicalGroupId)/members/$MemberID/`$ref"
                         })
                     $GraphLogs.Add(@{
                             message = "Removed member $Member from $($GroupName) group"
@@ -436,14 +458,34 @@ function Invoke-EditGroup {
     $RemoveOwners = $UserObj.RemoveOwner
     try {
         if ($RemoveOwners) {
-            if ($GroupType -notin @('Distribution List', 'Mail-Enabled Security')) {
+            if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $TenantId) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                    $BlockedMsg = "Blocked removing owners from privileged group '$GroupName': caller is restricted by a JIT Role Template."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $BlockedMsg -Sev 'Alert'
+                    $RemoveOwners = @()
+                } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
+                    $BlockedMsg = "Blocked removing owners from privileged group '$GroupName': this ownership change requires an approved JIT Admin request."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $BlockedMsg -Sev 'Alert'
+                    $RemoveOwners = @()
+                }
+            }
+            if ($RemoveOwners -and $GroupType -notin @('Distribution List', 'Mail-Enabled Security')) {
                 $RemoveOwners | ForEach-Object {
                     $ID = $_.value
                     $Owner = $_.addedFields.userPrincipalName ?? $_.value
+                    $ParsedRemoveOwnerId = [guid]::Empty
+                    if (-not [guid]::TryParse([string]$ID, [ref]$ParsedRemoveOwnerId)) {
+                        $Results.Add("Error - Invalid owner id for $Owner`: must be a GUID")
+                        return
+                    }
+                    $ID = $ParsedRemoveOwnerId.ToString('D')
                     $BulkRequests.Add(@{
                             id     = "removeOwner-$ID"
                             method = 'DELETE'
-                            url    = "groups/$($GroupId)/owners/$ID/`$ref"
+                            url    = "groups/$($CanonicalGroupId)/owners/$ID/`$ref"
                         })
                     $GraphLogs.Add(@{
                             message = "Removed owner $($Owner) from $($GroupName) group"

@@ -53,6 +53,21 @@ function Test-CIPPGroupMembershipElevationTarget {
         }
     } catch {
         Write-Warning "Test-CIPPGroupMembershipElevationTarget: AccessRoleGroups read failed for '$GroupId': $($_.Exception.Message)"
+        $AccessGroups = @()
+    }
+
+    # Members of a group nested directly inside an AccessRoleGroups group inherit its CIPP role.
+    $AccessGroupIds = @($AccessGroups | ForEach-Object { [string]$_.GroupId } | Where-Object { $_ })
+    if ($AccessGroupIds.Count -gt 0) {
+        try {
+            $ParentGroups = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId/memberOf/microsoft.graph.group?`$select=id" -tenantid $TenantFilter)
+            if (@($ParentGroups | Where-Object { $AccessGroupIds -contains [string]$_.id }).Count -gt 0) {
+                return $true
+            }
+        } catch {
+            # Fail closed when parent groups cannot be read.
+            return $true
+        }
     }
 
     return $false

@@ -62,6 +62,27 @@ function Set-CIPPUserJITAdmin {
             throw $Message
         }
 
+        # In a scheduled task the Headers are replayed from the task parameters, which the task
+        # author controls. Only trust them when they match the principal stamped on the task from
+        # the live request that created it.
+        $ScheduledTaskId = if ($script:CippScheduledTaskIdStorage) { $script:CippScheduledTaskIdStorage.Value } else { $null }
+        if (-not [string]::IsNullOrWhiteSpace($ScheduledTaskId)) {
+            $ScheduledTask = $null
+            try {
+                $TaskTable = Get-CIPPTable -tablename 'ScheduledTasks'
+                $SafeTaskId = ConvertTo-CIPPODataFilterValue -Value $ScheduledTaskId -Type String
+                $ScheduledTask = Get-CIPPAzDataTableEntity @TaskTable -Filter "PartitionKey eq 'ScheduledTask' and RowKey eq '$SafeTaskId'" | Select-Object -First 1
+            } catch {
+                $ScheduledTask = $null
+            }
+            $HeaderPrincipalHash = Get-CIPPHeaderPrincipalHash -Headers $Headers
+            if ([string]::IsNullOrWhiteSpace($ScheduledTask.CreatingPrincipalHash) -or -not $HeaderPrincipalHash -or $ScheduledTask.CreatingPrincipalHash -ne $HeaderPrincipalHash) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): scheduled task $ScheduledTaskId has no verified creating principal matching its caller headers"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+
         # Role and group ids are pasted into Graph paths — reject anything that is not a GUID.
         $InvalidGrantIds = [System.Collections.Generic.List[string]]::new()
         $NormalizedRoles = [System.Collections.Generic.List[string]]::new()

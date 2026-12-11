@@ -495,6 +495,41 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
         }
     }
 
+    Context 'duplicate and multi-post tenant keys' {
+        BeforeEach {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+        }
+
+        It 'DENIES a body that names tenantFilter twice under different casing' {
+            $Body = [hashtable]::new([StringComparer]::Ordinal)
+            $Body['tenantFilter'] = 'tenant-1'
+            $Body['TenantFilter'] = 'tenant-2'
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = $Body
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+
+        It 'DENIES a raw JSON body with case-variant tenant keys even if the parsed body collapsed them' {
+            $Request = New-UserRequest -UserRoles @('roleT1') -Body @{ tenantFilter = 'tenant-1' }
+            $Request | Add-Member -NotePropertyName RawBody -NotePropertyValue '{"tenantFilter":"tenant-1","TENANTFILTER":"tenant-2"}'
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+
+        It 'DENIES a multi-post array body when any element names an out-of-scope tenant' {
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = @(@{ tenantFilter = 'tenant-1' }, @{ tenantFilter = 'tenant-2' })
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'ALLOWS a multi-post array body when every element is in scope' {
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = @(@{ tenantFilter = 'tenant-1' }, @{ TenantFilter = 't1.example.com' })
+            Test-CIPPAccess -Request $Request | Should -BeTrue
+        }
+    }
+
     Context 'AllTenants filter vs Read/Write APIRole' {
         It 'AllTenants + APIRole ending in Read -> allowed even for a tenant-restricted role' {
             Mock -CommandName Get-CIPPRolePermissions -MockWith {

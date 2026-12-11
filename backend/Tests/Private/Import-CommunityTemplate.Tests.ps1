@@ -11,9 +11,10 @@ BeforeAll {
     # falls through to $args.
     function Get-CippTable { @{ Context = 'stub' } }
     function Get-CIPPTable { @{ Context = 'stub' } }
-    function Get-CIPPAzDataTableEntity {}
+    function Get-CIPPAzDataTableEntity { [CmdletBinding()] param($Context, $Filter) }
     function Add-CIPPAzDataTableEntity { param($Entity) $null = $Entity }
 
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/ConvertTo-CIPPODataFilterValue.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GitHub/Get-CIPPTemplateContentHash.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Tools/Import-CommunityTemplate.ps1')
 
@@ -45,6 +46,7 @@ Describe 'Import-CommunityTemplate direct-write path' {
                     RowKey       = ('7f3a91c2' + '-4d1e-4b8a' + '-9c3f-2e5d' + '6a8b1f04')
                     PartitionKey = 'IntuneTemplate'
                     SHA          = 'abc123'
+                    Source       = 'owner/repo'
                     JSON         = (@{ Displayname = 'Baseline'; Description = 'Edited in CIPP' } | ConvertTo-Json -Compress)
                 }
             }
@@ -74,6 +76,7 @@ Describe 'Import-CommunityTemplate direct-write path' {
                     RowKey       = ('7f3a91c2' + '-4d1e-4b8a' + '-9c3f-2e5d' + '6a8b1f04')
                     PartitionKey = 'IntuneTemplate'
                     SHA          = 'abc123'
+                    Source       = 'owner/repo'
                     JSON         = (@{ Displayname = 'Baseline' } | ConvertTo-Json -Compress)
                 }
             }
@@ -81,6 +84,46 @@ Describe 'Import-CommunityTemplate direct-write path' {
 
             $null = Import-CommunityTemplate -Template (Get-RepoTemplate) -SHA 'def456' -Source 'owner/repo'
             Should -Invoke Add-CIPPAzDataTableEntity -Times 1 -Exactly
+        }
+    }
+
+    Context 'ownership of an existing row' {
+        BeforeEach {
+            Mock Add-CIPPAzDataTableEntity {}
+        }
+
+        It 'refuses to overwrite a row authored in CIPP (no Source)' {
+            Mock Get-CIPPAzDataTableEntity {
+                [PSCustomObject]@{ RowKey = 'x'; PartitionKey = 'IntuneTemplate'; SHA = 'abc123'; JSON = '{}' }
+            }
+            Import-CommunityTemplate -Template (Get-RepoTemplate) -SHA 'def456' -Source 'owner/repo' |
+                Should -BeLike '*authored in CIPP*'
+            Should -Invoke Add-CIPPAzDataTableEntity -Times 0 -Exactly
+        }
+
+        It 'refuses to overwrite a row owned by a different source' {
+            Mock Get-CIPPAzDataTableEntity {
+                [PSCustomObject]@{ RowKey = 'x'; PartitionKey = 'IntuneTemplate'; SHA = 'abc123'; Source = 'other/repo'; JSON = '{}' }
+            }
+            Import-CommunityTemplate -Template (Get-RepoTemplate) -SHA 'def456' -Source 'owner/repo' -Force |
+                Should -BeLike "*owned by source 'other/repo'*"
+            Should -Invoke Add-CIPPAzDataTableEntity -Times 0 -Exactly
+        }
+
+        It 'refuses to overwrite when the caller supplies no Source' {
+            Mock Get-CIPPAzDataTableEntity {
+                [PSCustomObject]@{ RowKey = 'x'; PartitionKey = 'IntuneTemplate'; SHA = 'abc123'; Source = 'owner/repo'; JSON = '{}' }
+            }
+            $null = Import-CommunityTemplate -Template (Get-RepoTemplate) -SHA 'def456' -Force
+            Should -Invoke Add-CIPPAzDataTableEntity -Times 0 -Exactly
+        }
+
+        It 'escapes the RowKey in the lookup filter' {
+            Mock Get-CIPPAzDataTableEntity { $null }
+            $Template = Get-RepoTemplate
+            $Template.RowKey = "x' or PartitionKey eq 'JITRoleTemplate"
+            $null = Import-CommunityTemplate -Template $Template -SHA 'abc123' -Source 'owner/repo'
+            Should -Invoke Get-CIPPAzDataTableEntity -ParameterFilter { $Filter -like "*RowKey eq 'x'' or PartitionKey eq ''JITRoleTemplate'*" }
         }
     }
 
@@ -101,6 +144,7 @@ Describe 'Import-CommunityTemplate direct-write path' {
                     RowKey       = ('7f3a91c2' + '-4d1e-4b8a' + '-9c3f-2e5d' + '6a8b1f04')
                     PartitionKey = 'IntuneTemplate'
                     SHA          = 'abc123'
+                    Source       = 'owner/repo'
                     JSON         = (@{ Displayname = 'Baseline' } | ConvertTo-Json -Compress)
                 }
             }
@@ -149,6 +193,7 @@ Describe 'Import-CommunityTemplate direct-write path' {
                     RowKey       = ('7f3a91c2' + '-4d1e-4b8a' + '-9c3f-2e5d' + '6a8b1f04')
                     PartitionKey = 'IntuneTemplate'
                     SHA          = 'abc123'
+                    Source       = 'owner/repo'
                     Package      = 'Baseline Package'
                     JSON         = (@{ Displayname = 'Baseline' } | ConvertTo-Json -Compress)
                 }

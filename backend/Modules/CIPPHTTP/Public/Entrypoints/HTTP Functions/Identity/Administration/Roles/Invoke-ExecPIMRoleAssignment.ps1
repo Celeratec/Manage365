@@ -114,16 +114,21 @@ function Invoke-ExecPIMRoleAssignment {
         }
     }
 
-    # After input validation: grant / elevate paths honor the same JIT Role Template and
-    # approval policy as ExecJITAdmin / ExecRoleAssignment. Remove stays unrestricted.
+    # After input validation: every action honors the JIT Role Template (a capped operator may only
+    # touch roles on their allow-list, Remove included) and needs Identity.Role.ReadWrite, the same
+    # as the Set-CIPPUserJITAdmin write path. Approval stays grant-only.
+    $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+    if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+        return (& $Fail 'The roles of the calling principal could not be determined, so this role assignment cannot be authorized.' ([HttpStatusCode]::Forbidden))
+    }
+    if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+        return (& $Fail 'You do not hold Identity.Role.ReadWrite, so this role assignment cannot be authorized.' ([HttpStatusCode]::Forbidden))
+    }
+    if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
+        $Verb = if ($Action -eq 'Remove') { 'remove' } else { 'assign' }
+        return (& $Fail "You are not permitted to $Verb role '$RoleDefinitionId'." ([HttpStatusCode]::Forbidden))
+    }
     if ($Action -in @('ConvertToEligible', 'GrantEligible', 'GrantActive', 'Extend', 'Renew')) {
-        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
-            return (& $Fail 'The roles of the calling principal could not be determined, so this role assignment cannot be authorized.' ([HttpStatusCode]::Forbidden))
-        }
-        if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
-            return (& $Fail "You are not permitted to assign role '$RoleDefinitionId'." ([HttpStatusCode]::Forbidden))
-        }
         if (Get-CIPPJITAdminApprovalRequirement -Roles @($RoleDefinitionId) -TenantFilter $TenantFilter) {
             return (& $Fail 'This role assignment requires approval. Raise a JIT Admin request so it can be approved.' ([HttpStatusCode]::Forbidden))
         }

@@ -383,32 +383,60 @@ function Test-CIPPAccess {
                 $Targets = [System.Collections.Generic.List[object]]::new()
                 $ExplicitTargets = $PSBoundParameters.ContainsKey('TenantFilter')
                 $GroupTarget = if ($TenantGroup -and -not $ExplicitTargets) { [PSCustomObject]@{ type = 'Group'; value = $TenantGroup; label = (Get-TenantGroups -GroupId $TenantGroup).Name } }
-                # Resolve Body/Query keys case-insensitively so TenantFilter / tenantfilter both count.
-                # Hashtables do not surface entries via PSObject.Properties — iterate Keys instead.
+                # Resolve Body/Query tenant keys case-insensitively so TenantFilter / tenantfilter both
+                # count. A body that names the same tenant key twice under different casing is
+                # ambiguous (the scope check and the handler could read different values), so it is
+                # refused. Multi-post (array) bodies contribute the tenant keys of every element.
+                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants')
+                $CollectTenantKeys = {
+                    param($Source, [hashtable]$Into, [string]$Where)
+                    $Elements = if ($Source -is [System.Collections.IEnumerable] -and $Source -isnot [string] -and $Source -isnot [System.Collections.IDictionary]) { @($Source) } else { @(, $Source) }
+                    foreach ($Element in $Elements) {
+                        if ($null -eq $Element -or $Element -is [string]) { continue }
+                        # Hashtables do not surface entries via PSObject.Properties — iterate Keys instead.
+                        $Pairs = if ($Element -is [System.Collections.IDictionary]) {
+                            foreach ($Key in @($Element.Keys)) { [PSCustomObject]@{ Name = "$Key"; Value = $Element[$Key] } }
+                        } else {
+                            foreach ($Prop in @($Element.PSObject.Properties)) { [PSCustomObject]@{ Name = $Prop.Name; Value = $Prop.Value } }
+                        }
+                        $Seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                        foreach ($Pair in @($Pairs)) {
+                            $Lower = $Pair.Name.ToLowerInvariant()
+                            if ($TenantKeyNames -notcontains $Lower) { continue }
+                            if (-not $Seen.Add($Pair.Name)) {
+                                throw "Access denied: the request $Where names '$($Pair.Name)' more than once. Send each tenant field once."
+                            }
+                            if ($null -eq $Pair.Value) { continue }
+                            if (-not $Into.ContainsKey($Lower)) { $Into[$Lower] = [System.Collections.Generic.List[object]]::new() }
+                            foreach ($V in @($Pair.Value)) { $Into[$Lower].Add($V) }
+                        }
+                    }
+                }
+                # The deserializer may already have collapsed duplicate keys, so check the raw JSON too.
+                if ($Request.RawBody -is [string] -and -not [string]::IsNullOrWhiteSpace($Request.RawBody)) {
+                    $RawDoc = $null
+                    try { $RawDoc = [System.Text.Json.JsonDocument]::Parse($Request.RawBody) } catch { $RawDoc = $null }
+                    if ($RawDoc) {
+                        try {
+                            $RawRoots = if ($RawDoc.RootElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) { @($RawDoc.RootElement.EnumerateArray()) } else { @($RawDoc.RootElement) }
+                            foreach ($RawRoot in $RawRoots) {
+                                if ($RawRoot.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { continue }
+                                $RawSeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                                foreach ($RawProp in @($RawRoot.EnumerateObject())) {
+                                    if ($TenantKeyNames -contains $RawProp.Name.ToLowerInvariant() -and -not $RawSeen.Add($RawProp.Name)) {
+                                        throw "Access denied: the request body names '$($RawProp.Name)' more than once. Send each tenant field once."
+                                    }
+                                }
+                            }
+                        } finally {
+                            $RawDoc.Dispose()
+                        }
+                    }
+                }
                 $BodyPropsEarly = @{}
-                if ($Request.Body) {
-                    if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
-                        foreach ($Key in @($Request.Body.Keys)) {
-                            $BodyPropsEarly["$Key".ToLowerInvariant()] = $Request.Body[$Key]
-                        }
-                    } else {
-                        foreach ($Prop in @($Request.Body.PSObject.Properties)) {
-                            $BodyPropsEarly[$Prop.Name.ToLowerInvariant()] = $Prop.Value
-                        }
-                    }
-                }
+                if ($Request.Body) { & $CollectTenantKeys $Request.Body $BodyPropsEarly 'body' }
                 $QueryPropsEarly = @{}
-                if ($Request.Query) {
-                    if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
-                        foreach ($Key in @($Request.Query.Keys)) {
-                            $QueryPropsEarly["$Key".ToLowerInvariant()] = $Request.Query[$Key]
-                        }
-                    } else {
-                        foreach ($Prop in @($Request.Query.PSObject.Properties)) {
-                            $QueryPropsEarly[$Prop.Name.ToLowerInvariant()] = $Prop.Value
-                        }
-                    }
-                }
+                if ($Request.Query) { & $CollectTenantKeys $Request.Query $QueryPropsEarly 'query' }
                 # Bulk deploy endpoints name tenants under selectedTenants / tenants / tenant, not only
                 # tenantFilter/tenantId. Include every key so a scoped role cannot bypass the check by
                 # putting an out-of-scope tenant under an unchecked field.

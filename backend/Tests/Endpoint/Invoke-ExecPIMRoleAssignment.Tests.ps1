@@ -222,4 +222,27 @@ Describe 'Invoke-ExecPIMRoleAssignment' {
             $Response.Body.Results[0].resultText | Should -Not -Match 'token configuration'
         }
     }
+
+    Context 'JIT Role Template gate' {
+        It 'refuses Remove of a role outside a restricted caller template' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('11111111-2222-3333-4444-555555555555'); CanAssignDirectoryRoles = $true } }
+            $Response = Invoke-ExecPIMRoleAssignment -Request (New-PimRequest @{ Action = 'Remove'; Duration = $null })
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::Forbidden)
+            Should -Invoke Invoke-CIPPPIMAssignmentAction -Times 0 -Exactly
+        }
+
+        It 'refuses any action when the caller cannot assign directory roles' {
+            Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false } }
+            $Response = Invoke-ExecPIMRoleAssignment -Request (New-PimRequest @{ Action = 'Remove'; Duration = $null })
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::Forbidden)
+            Should -Invoke Invoke-CIPPPIMAssignmentAction -Times 0 -Exactly
+        }
+
+        It 'does not require approval for Remove' {
+            Mock Get-CIPPJITAdminApprovalRequirement { [pscustomobject]@{ ApproverRoles = @('admin'); RequiredApprovals = 1 } }
+            $Response = Invoke-ExecPIMRoleAssignment -Request (New-PimRequest @{ Action = 'Remove'; Duration = $null })
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::OK)
+            Should -Invoke Get-CIPPJITAdminApprovalRequirement -Times 0 -Exactly
+        }
+    }
 }

@@ -116,6 +116,21 @@ function Get-CIPPJITAdminAllowedRoles {
     } else {
         foreach ($RoleName in @($CallingUser.userRoles)) {
             if ($RoleName -in @('anonymous', 'authenticated')) { continue }
+            if ($RoleName -in @('editor', 'readonly')) {
+                # Base roles live in cipp-roles.json, not the CustomRoles table.
+                try {
+                    $BaseRole = ([System.IO.File]::ReadAllText((Join-Path $env:CIPPRootPath 'Config' 'cipp-roles.json')) | ConvertFrom-Json).$RoleName
+                    $Included = @($BaseRole.include).Where({ 'Identity.Role.ReadWrite' -like $_ }).Count -gt 0
+                    $Excluded = @($BaseRole.exclude).Where({ 'Identity.Role.ReadWrite' -like $_ }).Count -gt 0
+                    if ($Included -and -not $Excluded) {
+                        $CanAssignDirectoryRoles = $true
+                        break
+                    }
+                } catch {
+                    Write-Warning "JIT allowed-roles: failed to read base role '$RoleName': $($_.Exception.Message)"
+                }
+                continue
+            }
             try {
                 $RolePerms = Get-CIPPRolePermissions -RoleName $RoleName
                 if (@($RolePerms.Permissions) -contains 'Identity.Role.ReadWrite') {

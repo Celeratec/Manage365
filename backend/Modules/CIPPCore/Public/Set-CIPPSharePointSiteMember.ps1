@@ -78,6 +78,31 @@ function Set-CIPPSharePointSiteMember {
             }
 
             if ($Role -eq 'Owners') {
+                $ParsedGroupId = [guid]::Empty
+                if (-not [guid]::TryParse([string]$GroupId, [ref]$ParsedGroupId)) {
+                    throw [System.ArgumentException]::new('Could not resolve the M365 group backing the site to a single group id.')
+                }
+                $GroupId = $ParsedGroupId.ToString('D')
+                # Ownership of a privileged group (role-assignable or AccessRoleGroups) elevates like
+                # membership does — same JIT Role Template / approval gate as Add-CIPPGroupOwner.
+                if (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupId -TenantFilter $TenantFilter) {
+                    $Verb = if ($Add) { 'adding' } else { 'removing' }
+                    $MustRefuse = $true
+                    if ($Headers) {
+                        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                        $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+                    }
+                    if ($MustRefuse) {
+                        $Message = "Blocked $Verb owners of privileged group '$GroupId': caller is restricted by a JIT Role Template or could not be identified."
+                        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Message -sev 'Alert'
+                        throw $Message
+                    }
+                    if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation) {
+                        $Message = "Blocked $Verb owners of privileged group '$GroupId': this ownership change requires an approved JIT Admin request."
+                        Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Message -sev 'Alert'
+                        throw $Message
+                    }
+                }
                 $Results = foreach ($UPN in $UPNs) {
                     $State = 'success'
                     try {
@@ -85,6 +110,11 @@ function Set-CIPPSharePointSiteMember {
                         # users/{id} lookup fails, so encode it before it goes in the path.
                         $LookupUpn = if ($UPN -like '*#*') { [System.Web.HttpUtility]::UrlEncode($UPN) } else { $UPN }
                         $UserID = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$LookupUpn`?`$select=id" -tenantid $TenantFilter).id
+                        $ParsedUserId = [guid]::Empty
+                        if (-not [guid]::TryParse([string]$UserID, [ref]$ParsedUserId)) {
+                            throw "Could not resolve $UPN to a directory object id."
+                        }
+                        $UserID = $ParsedUserId.ToString('D')
                         if ($Add) {
                             $OwnerBody = ConvertTo-Json -Compress -InputObject @{ '@odata.id' = "https://graph.microsoft.com/v1.0/directoryObjects/$UserID" }
                             $null = New-GraphPostRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId/owners/`$ref" -tenantid $TenantFilter -type POST -body $OwnerBody

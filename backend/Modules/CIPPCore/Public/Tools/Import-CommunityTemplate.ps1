@@ -63,13 +63,20 @@ function Import-CommunityTemplate {
 
             # Check for existing object — only update rows that already came from this community
             # source. A caller-chosen RowKey must not overwrite a locally authored / deployed row.
-            $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$($Template.RowKey)' and PartitionKey eq '$($Template.PartitionKey)'" -ErrorAction SilentlyContinue
+            if ($Template.RowKey -isnot [string] -or [string]::IsNullOrWhiteSpace($Template.RowKey)) {
+                throw 'Refusing to import: RowKey must be a single non-empty string.'
+            }
+            $SafeRowKey = ConvertTo-CIPPODataFilterValue -Value $Template.RowKey -Type String
+            $SafePartitionKey = ConvertTo-CIPPODataFilterValue -Value $PartitionKey -Type String
+            $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$SafeRowKey' and PartitionKey eq '$SafePartitionKey'" -ErrorAction SilentlyContinue
 
             if ($Existing) {
-                # Refuse overwrite only when the row is clearly owned by a different community
-                # source. Legacy rows with no Source (or matching Source) still update in place.
-                if ($Source -and -not [string]::IsNullOrWhiteSpace($Existing.Source) -and $Existing.Source -ne $Source) {
-                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is owned by source '$($Existing.Source)', not '$Source'."
+                # Ownership is the Source stamped on the stored row by an earlier repository import.
+                # Rows without one were authored in CIPP (or predate source tracking) and are never
+                # overwritten, and a blank Source from the caller can never claim a row.
+                if ([string]::IsNullOrWhiteSpace($Source) -or [string]::IsNullOrWhiteSpace($Existing.Source) -or $Existing.Source -ne $Source) {
+                    $Owner = if ([string]::IsNullOrWhiteSpace($Existing.Source)) { 'no repository source (authored in CIPP)' } else { "source '$($Existing.Source)'" }
+                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is owned by $Owner, not '$Source'."
                 }
                 # This write is a full replace keyed on RowKey, so an unchanged repo file would
                 # silently revert edits made in CIPP. Only write when the SHA moved, or when -Force
@@ -165,7 +172,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.Displayname -eq $Template.displayName -and $_.Source -eq $Source
+                            $ExistingJSON.Displayname -eq $Template.displayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }
@@ -253,7 +260,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.displayName -eq $Template.displayName -and $_.Source -eq $Source
+                            $ExistingJSON.displayName -eq $Template.displayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }
@@ -337,7 +344,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.Displayname -eq $DisplayName -and $_.Source -eq $Source
+                            $ExistingJSON.Displayname -eq $DisplayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }

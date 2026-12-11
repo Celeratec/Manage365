@@ -70,26 +70,37 @@ function Set-CIPPCopyGroupMembers {
         $Skipped.Add("Already a member of $($AlreadyMember.Count) $($Plural), left unchanged: $($AlreadyMember -join ', ').")
     }
 
-    # Role-assignable groups grant directory roles via membership. Restricted or unidentified
-    # callers must not inherit that elevation through a copy-from path that posts to members/$ref.
+    # Privileged groups (role-assignable or AccessRoleGroups) grant elevated access via membership.
+    # The copy-from path posts to members/$ref, so it gets the same gate as Add-CIPPGroupMember:
+    # restricted, unidentified or non-role-assigning callers are refused, and the JIT approval
+    # policy applies to everyone else.
     if ($Memberships.Count -gt 0) {
         $CallerRestricted = $true
         if ($Headers) {
             $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-            $CallerRestricted = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+            $CallerRestricted = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted -or
+                ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles))
         }
-        if ($CallerRestricted) {
-            $Filtered = [System.Collections.Generic.List[object]]::new()
-            foreach ($Group in $Memberships) {
-                if (Test-CIPPGroupMembershipElevationTarget -GroupId $Group.id -TenantFilter $TenantFilter) {
-                    $GroupLabel = if ([string]::IsNullOrWhiteSpace($Group.displayName)) { $Group.id } else { $Group.displayName }
+        $ApprovalRequired = $null
+        $Filtered = [System.Collections.Generic.List[object]]::new()
+        foreach ($Group in $Memberships) {
+            if (Test-CIPPGroupMembershipElevationTarget -GroupId $Group.id -TenantFilter $TenantFilter) {
+                $GroupLabel = if ([string]::IsNullOrWhiteSpace($Group.displayName)) { $Group.id } else { $Group.displayName }
+                if ($CallerRestricted) {
                     $Skipped.Add("Skipped $($GroupLabel): privileged group blocked for JIT-restricted or unidentified caller.")
-                } else {
-                    $Filtered.Add($Group)
+                    continue
+                }
+                if ($null -eq $ApprovalRequired) {
+                    $ApprovalRequired = [bool](Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation)
+                }
+                if ($ApprovalRequired) {
+                    $Skipped.Add("Skipped $($GroupLabel): privileged group membership requires an approved JIT Admin request.")
+                    continue
                 }
             }
-            $Memberships = $Filtered
+            $Filtered.Add($Group)
         }
+        $Memberships = $Filtered
     }
 
     foreach ($SkipMessage in $Skipped) {
