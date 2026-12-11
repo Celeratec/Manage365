@@ -18,7 +18,7 @@ Eight eMudhra intermediate CAs had recoverable private keys. Browsers block them
 | Staging `manage36533arg.azurewebsites.net` | Microsoft TLS (not eMudhra) |
 | Container image registry `ghcr.io` | Sectigo (not eMudhra) |
 | Application runtime | .NET on distroless **Craft** (Azure Linux); no Go services in this repo |
-| Docker build Node stage | `node:22.23.4-slim` (patched Node trust store) |
+| Docker build Node stage | `node:22.24.0-slim` (patched Node trust store) |
 
 No owned TLS certificate in this stack chains to eMudhra or emSign. Reissue is not required for Manage365 hosts.
 
@@ -30,7 +30,7 @@ No owned TLS certificate in this stack chains to eMudhra or emSign. Reissue is n
 | NSS (`libnss3`) | 3.131.1+ | Firefox/Chromium on Linux |
 | Homebrew `ca-certificates` | 2026-10-20+ | Used by Homebrew `curl`, not macOS `/usr/bin/curl` |
 | Python `certifi` | 2026.10.19+ | |
-| Node.js | 22.23.4+, 24.22.1+, 26.12.1+ | Bundled roots in `tls.rootCertificates` |
+| Node.js | 22.24.0+, 24.22.1+, 26.12.1+ | Bundled roots in `tls.rootCertificates` |
 | Go | 1.27.3+ or 1.26.10+ | CVE-2026-111943 |
 | Java `cacerts` | OpenJDK CPU listed on incident site | **Manual** on servers that run Java TLS clients |
 | Craft / Azure Linux runtime | Rebuild image after vendor base updates | Distroless; trust store comes from base image |
