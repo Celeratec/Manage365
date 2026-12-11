@@ -9,6 +9,7 @@ BeforeAll {
     function New-GraphPOSTRequest { param($uri, $tenantid, $type, $AsApp) }
     function Write-LogMessage { param($headers, $API, $message, $Sev, $tenant, $LogData) }
     function Get-CippException { param($Exception) }
+    function Assert-CIPPJITCredentialWriteAllowed { param($Headers, $Action) }
 
     . $FunctionPath
 }

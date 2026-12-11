@@ -15,8 +15,8 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    # Non-superadmins may only restore inert reference data. Anything that later executes
-    # (custom scripts, webhook/alert actions, standards) or decides access stays superadmin-only.
+    # Non-superadmins may only restore inert reference data. Templates, standards, scripts,
+    # webhooks and anything later deployed or executed stay superadmin-only (default-deny).
     $AllowedTablesForNonSuperAdmin = @(
         'CippReplacemap'
         'CommunityRepos'
@@ -25,29 +25,6 @@ function Invoke-ExecRestoreBackup {
         'GDAPRoles'
         'GDAPRoleTemplates'
         'ExcludedLicenses'
-        'templates'
-    )
-    # Only these templates partitions may be restored by non-superadmins; policy partitions
-    # (JIT/PIM/standards/app-approval/Intune) have dedicated writers.
-    $AllowedTemplatePartitionsForNonSuperAdmin = @(
-        'CATemplate'
-        'TransportTemplate'
-        'ExConnectorTemplate'
-        'GroupTemplate'
-        'AppTemplate'
-        'ContactTemplate'
-        'SharePointTemplate'
-        'AssignmentFilterTemplate'
-        'IntuneReusableSettingTemplate'
-        'DlpCompliancePolicyTemplate'
-        'RetentionCompliancePolicyTemplate'
-        'SensitivityLabelTemplate'
-        'SensitiveInfoTypeTemplate'
-        'UserDefaultTemplate'
-        'ReportBuilderTemplate'
-        'BaselineTemplate'
-        'CustomTest'
-        'Other'
     )
 
     # Resolve the calling user's roles, including Entra group-based roles
@@ -100,10 +77,6 @@ function Invoke-ExecRestoreBackup {
                         Write-Information "Skipping table '$($_.table)' - not on the non-superadmin restore allow-list"
                         return
                     }
-                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $AllowedTemplatePartitionsForNonSuperAdmin -notcontains $_.PartitionKey) {
-                        Write-Information "Skipping template partition '$($_.PartitionKey)' - not on the non-superadmin restore allow-list"
-                        return
-                    }
                     $Table = Get-CippTable -tablename $_.table
                     $ht2 = @{}
                     $_.psobject.properties | Where-Object { $_.Name -ne 'table' } | ForEach-Object {
@@ -135,10 +108,6 @@ function Invoke-ExecRestoreBackup {
                 }
                 if (-not $IsSuperAdmin -and $AllowedTablesForNonSuperAdmin -notcontains $line.table) {
                     Write-Information "Skipping table '$($line.table)' - not on the non-superadmin restore allow-list"
-                    continue
-                }
-                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $AllowedTemplatePartitionsForNonSuperAdmin -notcontains $line.PartitionKey) {
-                    Write-Information "Skipping template partition '$($line.PartitionKey)' - not on the non-superadmin restore allow-list"
                     continue
                 }
                 $Table = Get-CippTable -tablename $line.table
