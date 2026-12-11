@@ -892,7 +892,36 @@ Describe 'Scope Widening Protection' {
 Describe 'External Forwarding Confirmation' {
     BeforeEach {
         Mock Write-LogMessage { }
-        Mock Get-Tenants { param([switch]$IncludeErrors) @() }
+        Mock Get-NormalizedError { param($Message) return $Message }
+        Mock Get-CippException { param($Exception) return @{ NormalizedError = $Exception.Message } }
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock Test-CIPPGuardedTenantWritesEnabled { $true }
+        Mock Test-CIPPGuardedWriteRequest {
+            [PSCustomObject]@{
+                Ok         = $true
+                Tenant     = $Request.Body.tenantFilter ?? 'tenant1.onmicrosoft.com'
+                Ticket     = '123456'
+                Caller     = 'test@example.com'
+                WhatIf     = $false
+                StatusCode = 200
+            }
+        }
+        Mock Add-CIPPGuardedWriteAudit { 'audit-id-123' }
+        Mock Test-CIPPOutboundSpamFilterInput { [PSCustomObject]@{ Ok = $true } }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-AcceptedDomain') {
+                return @([PSCustomObject]@{ DomainName = 'tenant1.onmicrosoft.com' })
+            }
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterPolicy') {
+                return [PSCustomObject]@{ Identity = 'TestPolicy'; Guid = '12345-67890'; Name = $cmdParams.Name }
+            }
+            if ($cmdlet -eq 'New-HostedOutboundSpamFilterRule') {
+                return [PSCustomObject]@{ Identity = 'TestRule'; Guid = 'abcde-fghij'; Name = $cmdParams.Name }
+            }
+        }
     }
 
     It 'requires allowExternalForwarding for AutoForwardingMode On' {
@@ -932,16 +961,6 @@ Describe 'External Forwarding Confirmation' {
     }
 
     It 'allows creation with AutoForwardingMode On when allowExternalForwarding is true' {
-        Mock New-ExoRequest {
-            param($tenantid, $cmdlet, $cmdParams)
-            if ($cmdlet -eq 'New-HostedOutboundSpamFilterPolicy') {
-                return [PSCustomObject]@{ Identity = 'TestPolicy'; Guid = '12345-67890'; Name = $cmdParams.Name }
-            }
-            if ($cmdlet -eq 'New-HostedOutboundSpamFilterRule') {
-                return [PSCustomObject]@{ Identity = 'TestRule'; Guid = 'abcde-fghij'; Name = $cmdParams.Name }
-            }
-        }
-
         $Request = @{
             Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
             Headers = @{}
@@ -955,7 +974,7 @@ Describe 'External Forwarding Confirmation' {
         }
         
         $Result = Invoke-AddOutboundSpamFilter -Request $Request
-        $Result.StatusCode | Should -Be 207
+        $Result.StatusCode | Should -Be 200
         $Result.Body.Results[0] | Should -Match 'Successfully created'
     }
 }
