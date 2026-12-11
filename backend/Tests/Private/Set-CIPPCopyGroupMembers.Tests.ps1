@@ -20,6 +20,8 @@ BeforeAll {
     function New-GraphPostRequest { param($uri, $tenantid, $body, $type, $AsApp) }
     function New-GraphGetRequest { param($uri, $tenantid) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
     function New-ExoRequest { param($tenantid, $cmdlet, $cmdParams, $Select, $Anchor, $UseSystemMailbox) }
     function Add-CIPPScheduledTask { param($Task, $hidden, $Headers, $DisallowDuplicateName) }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
@@ -66,12 +68,14 @@ Describe 'Set-CIPPCopyGroupMembers' {
         Mock -CommandName New-GraphPostRequest -MockWith { }
         Mock -CommandName New-ExoRequest -MockWith { }
         Mock -CommandName Add-CIPPScheduledTask -MockWith { }
-        # Role-assignable guard: default fixtures are ordinary groups, so the copy path proceeds.
+        # Privileged-group gate: default fixtures are ordinary groups, so the copy path proceeds.
+        Mock -CommandName Test-CIPPGroupMembershipElevationTarget -MockWith { $false }
+        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
+            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true }
+        }
+        Mock -CommandName Get-CIPPJITAdminApprovalRequirement -MockWith { $null }
         Mock -CommandName New-GraphGetRequest -MockWith {
             [pscustomobject]@{ id = 'group'; isAssignableToRole = $false }
-        }
-        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
-            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() }
         }
         Set-BulkResponse -SourceGroups @()
         Mock -CommandName New-GraphBulkRequest -MockWith {
