@@ -133,7 +133,7 @@ function Invoke-ExecEditTemplate {
             $IsSuperAdmin = $CallingUser.userRoles -contains 'superadmin' -or $CallingUser.userRoles -contains 'admin'
             if (-not $IsSuperAdmin -and $RequiredPermission) {
                 $PermissionSets = @(foreach ($RoleName in @($CallingUser.userRoles)) {
-                        try { Get-CIPPRolePermissions -Role $RoleName } catch { $null }
+                        try { Get-CIPPRolePermissions -RoleName $RoleName } catch { $null }
                     }) | Where-Object { $_ }
                 $HasRequired = @($PermissionSets | Where-Object { @($_.Permissions) -contains $RequiredPermission }).Count -gt 0
                 if (-not $HasRequired) {
