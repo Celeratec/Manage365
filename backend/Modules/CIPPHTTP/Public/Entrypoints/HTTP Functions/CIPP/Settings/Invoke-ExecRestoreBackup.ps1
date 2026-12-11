@@ -67,6 +67,12 @@ function Invoke-ExecRestoreBackup {
                         Write-Information "Skipping restricted table '$($_.table)' - user does not have superadmin rights"
                         return
                     }
+                    # JIT Role Template rows live in the shared templates table; non-superadmins
+                    # must not restore them and widen a template that caps their own role.
+                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $_.PartitionKey -eq 'JITRoleTemplate') {
+                        Write-Information "Skipping restricted JIT Role Template row '$($_.RowKey)' - user does not have superadmin rights"
+                        return
+                    }
                     $Table = Get-CippTable -tablename $_.table
                     $ht2 = @{}
                     $_.psobject.properties | Where-Object { $_.Name -ne 'table' } | ForEach-Object {
@@ -98,6 +104,10 @@ function Invoke-ExecRestoreBackup {
                 }
                 if ($RestrictedTables -contains $line.table -and -not $IsSuperAdmin) {
                     Write-Information "Skipping restricted table '$($line.table)' - user does not have superadmin rights"
+                    continue
+                }
+                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $line.PartitionKey -eq 'JITRoleTemplate') {
+                    Write-Information "Skipping restricted JIT Role Template row '$($line.RowKey)' - user does not have superadmin rights"
                     continue
                 }
                 $Table = Get-CippTable -tablename $line.table

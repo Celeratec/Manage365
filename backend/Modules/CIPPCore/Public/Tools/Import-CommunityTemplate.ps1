@@ -89,6 +89,11 @@ function Import-CommunityTemplate {
             if ($Template.PartitionKey -eq 'StandardsTemplateV2') {
                 $Template | Add-Member -MemberType NoteProperty -Name ContentHash -Value (Get-CIPPTemplateContentHash -JSON $NewJSON) -Force
             }
+            # JIT Role Templates are policy, not community content — only SuperAdmin CRUD endpoints
+            # may write PartitionKey 'JITRoleTemplate'. Refuse import overwrite of that allow-list.
+            if ($Template.PartitionKey -eq 'JITRoleTemplate') {
+                throw "Refusing to import PartitionKey 'JITRoleTemplate': JIT Role Templates can only be managed by a superadmin."
+            }
             Add-CIPPAzDataTableEntity @Table -Entity $Template -Force
 
             if ($Existing -and $Existing.SHA -ne $SHA) {

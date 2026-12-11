@@ -44,19 +44,22 @@ function Get-CIPPJITAdminAllowedRoles {
     $Denied = [PSCustomObject]@{ Resolved = $false; Restricted = $true; AllowedRoleIds = @() }
 
     # API clients authenticate via EasyAuth AAD app id (GUID principal-name), not a user principal blob.
-    # Resolve their CIPP roles the same way Test-CIPPAccess does so JIT templates apply to API callers.
+    # Identify by GUID principal-name; idp is only a positive hint — scheduled tasks may drop idp.
     $ApiClientGuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-    if ($Headers.'x-ms-client-principal-idp' -eq 'aad' -and "$($Headers.'x-ms-client-principal-name')" -match $ApiClientGuid) {
+    $PrincipalName = "$($Headers.'x-ms-client-principal-name')"
+    $IdpHint = "$($Headers.'x-ms-client-principal-idp')"
+    $IsApiClient = $PrincipalName -match $ApiClientGuid -and $IdpHint -in @('aad', '')
+    if ($IsApiClient) {
         try {
-            $Client = Get-CippApiClient -AppId $Headers.'x-ms-client-principal-name'
+            $Client = Get-CippApiClient -AppId $PrincipalName
         } catch {
-            Write-Warning "JIT allowed-roles: failed to load API client '$($Headers.'x-ms-client-principal-name')': $($_.Exception.Message)"
+            Write-Warning "JIT allowed-roles: failed to load API client '$PrincipalName': $($_.Exception.Message)"
             return $Denied
         }
         if (-not $Client) {
             return $Denied
         }
-        $ClientRoles = @($Client.Role)
+        $ClientRoles = @($Client.Role | Where-Object { $_ })
         if ($ClientRoles.Count -eq 0) {
             $ClientRoles = @('cipp-api')
         }
@@ -170,8 +173,13 @@ function Get-CIPPJITAdminAllowedRoles {
         $TemplatedSets.Add([string[]]@($Ids))
     }
 
-    # No templated custom role -> nothing restricts the caller.
+    # No templated custom role -> nothing restricts interactive users (untemplated custom roles
+    # are the universal set). API clients cannot escape a template by registering under an
+    # untemplated role the operator already holds — fail closed instead.
     if ($TemplatedSets.Count -eq 0) {
+        if ($IsApiClient) {
+            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @() }
+        }
         return $Unrestricted
     }
 

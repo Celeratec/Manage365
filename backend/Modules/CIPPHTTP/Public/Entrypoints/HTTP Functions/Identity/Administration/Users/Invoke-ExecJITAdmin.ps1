@@ -135,7 +135,10 @@ function Invoke-ExecJITAdmin {
     # for restricted callers — templates are role-id allow-lists and have no permitted-group set.
     $RequestedRoles = @($Request.Body.AdminRoles.value | Where-Object { $_ })
     $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
-    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0) {
+    # A TAP for an existing account hands out that account's sign-in credential, so it needs the
+    # same authorisation as a role grant — otherwise it can target a Global Administrator.
+    $TapForExistingUser = [bool]$Request.Body.UseTAP -and $Request.Body.userAction -ne 'create'
+    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0 -or $TapForExistingUser) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
         if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
             $ErrorMessage = 'The roles of the calling principal could not be determined, so this JIT Admin elevation cannot be authorized.'
@@ -148,6 +151,14 @@ function Invoke-ExecJITAdmin {
         if ($AllowedRoles.Restricted) {
             if ($RequestedGroups.Count -gt 0) {
                 $ErrorMessage = 'Group membership elevation is not permitted for callers restricted by a JIT Role Template.'
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
+            if ($TapForExistingUser) {
+                $ErrorMessage = 'Temporary Access Pass generation for an existing user is not permitted for callers restricted by a JIT Role Template.'
                 Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
                 return ([HttpResponseContext]@{
                         StatusCode = [HttpStatusCode]::Forbidden

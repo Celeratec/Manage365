@@ -396,6 +396,8 @@ function Test-CIPPAccess {
                         $Request.Query.tenant,
                         $Request.Body.tenantId,
                         $Request.Body.tenant,
+                        $Request.Body.customerId,
+                        $Request.Body.defaultDomainName,
                         $Request.Body.tenants,
                         $Request.Body.selectedTenants
                     )
@@ -495,9 +497,12 @@ function Test-CIPPAccess {
                     $Request.Body.tenantFilter
                     $Request.Body.tenantId
                     $Request.Body.tenant
+                    $Request.Body.customerId
+                    $Request.Body.defaultDomainName
                     $Request.Body.tenants
                     $Request.Body.selectedTenants
                     $Request.Query.tenant
+                    $Request.Query.tenantId
                 ).Where({ $null -ne $_ }, 'First').Count -gt 0
                 if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $NamedTenantsForceScope)) {
                     # Say why, naming only the tenant the caller asked for and roles they hold. A tenant that
