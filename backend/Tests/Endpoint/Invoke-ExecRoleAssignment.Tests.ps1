@@ -10,7 +10,7 @@ BeforeAll {
     function Get-NormalizedError { param($Message) $Message }
     function New-GraphGetRequest { param($Uri, $tenantid) [pscustomobject]@{ id = 'user-1' } }
     function New-GraphPOSTRequest { param($uri, $tenantid, $body, $type) }
-    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
     function Add-CIPPScheduledTask { param($Task, $hidden) }
 
@@ -42,13 +42,13 @@ Describe 'Invoke-ExecRoleAssignment JIT guards' {
         Mock Write-LogMessage { }
         Mock New-GraphGetRequest { [pscustomobject]@{ id = 'user-1' } }
         Mock New-GraphPOSTRequest { }
-        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Restricted = $false; AllowedRoleIds = @() } }
+        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
         Mock Get-CIPPJITAdminApprovalRequirement { $null }
     }
 
     It 'returns 403 when the role is outside the JIT Role Template allow-list' {
         Mock Get-CIPPJITAdminAllowedRoles {
-            [pscustomobject]@{ Restricted = $true; AllowedRoleIds = @('fe930be7-5e62-47db-91af-98c3a49a38b1') }
+            [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('fe930be7-5e62-47db-91af-98c3a49a38b1') }
         }
         $Response = Invoke-ExecRoleAssignment -Request (New-Request) -TriggerMetadata $null
         $Response.StatusCode | Should -Be 403
@@ -72,7 +72,7 @@ Describe 'Invoke-ExecRoleAssignment JIT guards' {
 
     It 'does not apply the allow-list or approval gate on Remove' {
         Mock Get-CIPPJITAdminAllowedRoles {
-            [pscustomobject]@{ Restricted = $true; AllowedRoleIds = @('fe930be7-5e62-47db-91af-98c3a49a38b1') }
+            [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('fe930be7-5e62-47db-91af-98c3a49a38b1') }
         }
         Mock Get-CIPPJITAdminApprovalRequirement {
             [pscustomobject]@{ RequiredApprovals = 1; ApproverRoles = @('admin') }
@@ -80,5 +80,30 @@ Describe 'Invoke-ExecRoleAssignment JIT guards' {
         $Response = Invoke-ExecRoleAssignment -Request (New-Request -Action 'Remove') -TriggerMetadata $null
         $Response.StatusCode | Should -Be 200
         Should -Invoke New-GraphPOSTRequest -Times 1
+    }
+
+    It 'returns 403 when the calling principal cannot be resolved' {
+        Mock Get-CIPPJITAdminAllowedRoles {
+            [pscustomobject]@{ Resolved = $false; Restricted = $true; AllowedRoleIds = @() }
+        }
+        $Response = Invoke-ExecRoleAssignment -Request (New-Request) -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 403
+        Should -Invoke New-GraphPOSTRequest -Times 0
+    }
+
+    It 'returns 400 when action is an array that would skip the JIT -in check' {
+        Mock Get-CIPPJITAdminAllowedRoles {
+            [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @('fe930be7-5e62-47db-91af-98c3a49a38b1') }
+        }
+        $Response = Invoke-ExecRoleAssignment -Request (New-Request -Action @('Add', 'Noop')) -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 400
+        Should -Invoke New-GraphPOSTRequest -Times 0
+        Should -Invoke Get-CIPPJITAdminAllowedRoles -Times 0
+    }
+
+    It 'returns 400 for an unknown action string' {
+        $Response = Invoke-ExecRoleAssignment -Request (New-Request -Action 'Elevate') -TriggerMetadata $null
+        $Response.StatusCode | Should -Be 400
+        Should -Invoke New-GraphPOSTRequest -Times 0
     }
 }

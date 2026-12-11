@@ -402,31 +402,37 @@ function Test-CIPPAccess {
                 foreach ($Named in $Sources) {
                     foreach ($Item in @($Named)) {
                         if ($null -eq $Item) { continue }
-                        # Resolve one or more tenant ids from a string, a {value}/customerId selector,
-                        # or a nested value array (some forms send selectedTenants.value = @(...)).
+                        # Resolve every tenant id the selector carries. Bulk deploy handlers may
+                        # authorize on customerId while acting on defaultDomainName of the same
+                        # entry — both must be in the caller's scope.
                         $CandidateIds = [System.Collections.Generic.List[string]]::new()
                         if ($Item -is [string]) {
                             $CandidateIds.Add($Item)
-                        } elseif ($null -ne $Item.value) {
-                            foreach ($V in @($Item.value)) {
-                                if ($null -eq $V) { continue }
-                                if ($V -is [string]) {
-                                    $CandidateIds.Add($V)
-                                } elseif ($null -ne $V.value) {
-                                    $CandidateIds.Add("$($V.value)")
-                                } elseif ($null -ne $V.customerId) {
-                                    $CandidateIds.Add("$($V.customerId)")
-                                } else {
-                                    $CandidateIds.Add("$V")
+                        } else {
+                            if ($null -ne $Item.value) {
+                                foreach ($V in @($Item.value)) {
+                                    if ($null -eq $V) { continue }
+                                    if ($V -is [string]) {
+                                        $CandidateIds.Add($V)
+                                    } elseif ($null -ne $V.value) {
+                                        $CandidateIds.Add("$($V.value)")
+                                    } elseif ($null -ne $V.customerId) {
+                                        $CandidateIds.Add("$($V.customerId)")
+                                    } else {
+                                        $CandidateIds.Add("$V")
+                                    }
                                 }
                             }
-                        } elseif ($null -ne $Item.customerId) {
-                            $CandidateIds.Add("$($Item.customerId)")
-                        } elseif ($null -ne $Item.defaultDomainName) {
-                            $CandidateIds.Add("$($Item.defaultDomainName)")
-                        } else {
-                            # A selector without a known id field stays a target (unresolvable, so denied).
-                            $CandidateIds.Add("$Item")
+                            if ($null -ne $Item.customerId -and "$($Item.customerId)" -ne '') {
+                                $CandidateIds.Add("$($Item.customerId)")
+                            }
+                            if ($null -ne $Item.defaultDomainName -and "$($Item.defaultDomainName)" -ne '') {
+                                $CandidateIds.Add("$($Item.defaultDomainName)")
+                            }
+                            if ($CandidateIds.Count -eq 0) {
+                                # A selector without a known id field stays a target (unresolvable, so denied).
+                                $CandidateIds.Add("$Item")
+                            }
                         }
                         $IsGroup = $Item -isnot [string] -and $Item.type -eq 'Group'
                         foreach ($Id in $CandidateIds) {

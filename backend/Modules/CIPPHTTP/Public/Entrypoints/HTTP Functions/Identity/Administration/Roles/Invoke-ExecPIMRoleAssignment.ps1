@@ -118,6 +118,9 @@ function Invoke-ExecPIMRoleAssignment {
     # approval policy as ExecJITAdmin / ExecRoleAssignment. Remove stays unrestricted.
     if ($Action -in @('ConvertToEligible', 'GrantEligible', 'GrantActive', 'Extend', 'Renew')) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            return (& $Fail 'The roles of the calling principal could not be determined, so this role assignment cannot be authorized.' ([HttpStatusCode]::Forbidden))
+        }
         if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
             return (& $Fail "You are not permitted to assign role '$RoleDefinitionId'." ([HttpStatusCode]::Forbidden))
         }

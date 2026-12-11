@@ -623,6 +623,25 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
             $Body = @{ selectedTenants = @([pscustomobject]@{ value = 'tenant-1'; label = 'T1' }) }
             Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) | Should -BeTrue
         }
+
+        It 'DENIES selectedTenants when customerId is in scope but defaultDomainName is not' {
+            # Bulk deploy handlers authorize on customerId then act on defaultDomainName of the
+            # same entry — both ids must be in the caller's scope.
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{
+                selectedTenants = @(
+                    [pscustomobject]@{
+                        customerId        = 'tenant-1'
+                        defaultDomainName = 't2.example.com'
+                        label             = 'spoof'
+                    }
+                )
+            }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
     }
 }
 

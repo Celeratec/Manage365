@@ -28,7 +28,8 @@ function Get-CIPPJITAdminAllowedRoles {
 
     .OUTPUTS
     PSCustomObject with:
-      Restricted     [bool]    - $true when the allow-list should be enforced.
+      Resolved       [bool]     - $false when the caller could not be identified (callers must refuse).
+      Restricted     [bool]     - $true when the allow-list should be enforced.
       AllowedRoleIds [string[]] - directory role template IDs the caller may assign (only meaningful when Restricted).
     #>
     [CmdletBinding()]
@@ -37,18 +38,40 @@ function Get-CIPPJITAdminAllowedRoles {
         $Headers
     )
 
-    $Unrestricted = [PSCustomObject]@{ Restricted = $false; AllowedRoleIds = @() }
+    $Unrestricted = [PSCustomObject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() }
+    # Fail closed when the caller cannot be identified: Resolved=$false tells callers to refuse
+    # rather than treating "unknown" as unrestricted.
+    $Denied = [PSCustomObject]@{ Resolved = $false; Restricted = $true; AllowedRoleIds = @() }
 
-    # Resolve the calling user's roles, including Entra group-based roles (mirrors Invoke-ExecRestoreBackup)
-    try {
-        $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json
-    } catch {
-        # Without a resolvable principal we cannot determine a custom role, so nothing is restricted.
-        return $Unrestricted
-    }
+    # API clients authenticate via EasyAuth AAD app id (GUID principal-name), not a user principal blob.
+    # Resolve their CIPP roles the same way Test-CIPPAccess does so JIT templates apply to API callers.
+    $ApiClientGuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    if ($Headers.'x-ms-client-principal-idp' -eq 'aad' -and "$($Headers.'x-ms-client-principal-name')" -match $ApiClientGuid) {
+        try {
+            $Client = Get-CippApiClient -AppId $Headers.'x-ms-client-principal-name'
+        } catch {
+            Write-Warning "JIT allowed-roles: failed to load API client '$($Headers.'x-ms-client-principal-name')': $($_.Exception.Message)"
+            return $Denied
+        }
+        if (-not $Client) {
+            return $Denied
+        }
+        $ClientRoles = @($Client.Role)
+        if ($ClientRoles.Count -eq 0) {
+            $ClientRoles = @('cipp-api')
+        }
+        $CallingUser = [PSCustomObject]@{ userRoles = $ClientRoles }
+    } else {
+        # Resolve the calling user's roles, including Entra group-based roles (mirrors Invoke-ExecRestoreBackup)
+        try {
+            $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json
+        } catch {
+            return $Denied
+        }
 
-    if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
-        $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
+        if (($CallingUser.userRoles | Measure-Object).Count -eq 2 -and $CallingUser.userRoles -contains 'authenticated' -and $CallingUser.userRoles -contains 'anonymous') {
+            $CallingUser = Test-CIPPAccessUserRole -User $CallingUser
+        }
     }
 
     # admin/superadmin are unaffected by custom roles (CIPP convention) -> never restricted.
@@ -142,6 +165,7 @@ function Get-CIPPJITAdminAllowedRoles {
     }
 
     return [PSCustomObject]@{
+        Resolved       = $true
         Restricted     = $true
         AllowedRoleIds = @($Intersection)
     }

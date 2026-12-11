@@ -14,8 +14,29 @@ function Invoke-ExecRoleAssignment {
     $UserId = $Request.Body.userId
     $UserPrincipalName = $Request.Body.userPrincipalName
     $DisplayName = $Request.Body.displayName
-    $Action = $Request.Body.action
     $Reason = $Request.Body.reason ?? 'No reason provided'
+
+    # Normalize action to a single string. An array such as ["Add","Noop"] makes `-in` false
+    # while `switch` still dispatches Add, which would skip the JIT gate below.
+    $ActionRaw = $Request.Body.action
+    if ($ActionRaw -is [System.Collections.IEnumerable] -and $ActionRaw -isnot [string]) {
+        $ActionValues = @($ActionRaw | ForEach-Object { if ($null -ne $_.value) { "$($_.value)" } else { "$_" } } | Where-Object { $_ })
+        if ($ActionValues.Count -ne 1) {
+            return [HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{ 'Results' = @('action must be a single value: Add, Remove, or AddTemporary.') }
+            }
+        }
+        $Action = $ActionValues[0]
+    } else {
+        $Action = if ($null -ne $ActionRaw.value) { "$($ActionRaw.value)" } else { "$ActionRaw" }
+    }
+    if ($Action -notin @('Add', 'Remove', 'AddTemporary')) {
+        return [HttpResponseContext]@{
+            StatusCode = [HttpStatusCode]::BadRequest
+            Body       = @{ 'Results' = @("Unknown action '$Action'. Use Add, Remove, or AddTemporary.") }
+        }
+    }
 
     $Roles = if ($Request.Body.roles.value) {
         $Request.Body.roles | ForEach-Object { $_.value }
@@ -32,7 +53,15 @@ function Invoke-ExecRoleAssignment {
     # Apply the same JIT Role Template allow-list and approval gate that ExecJITAdmin uses, so
     # this direct assignment path cannot grant privileged roles the JIT policy would refuse.
     if ($Action -in @('Add', 'AddTemporary') -and @($Roles).Count -gt 0) {
+        # An API client's role lives in the ApiClients table, not in x-ms-client-principal, so the
+        # helper resolves both shapes. When the caller cannot be resolved, refuse rather than treat as unrestricted.
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            return [HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::Forbidden
+                Body       = @{ 'Results' = @('The roles of the calling principal could not be determined, so this role assignment cannot be authorized.') }
+            }
+        }
         if ($AllowedRoles.Restricted) {
             $ForbiddenRoles = @($Roles | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
             if ($ForbiddenRoles.Count -gt 0) {
