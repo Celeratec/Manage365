@@ -3,7 +3,7 @@ function Invoke-EditJITRoleTemplate {
     .FUNCTIONALITY
         Entrypoint
     .ROLE
-        Identity.Role.ReadWrite
+        CIPP.SuperAdmin.ReadWrite
     .DESCRIPTION
         Updates an existing JIT Role Template.
     #>

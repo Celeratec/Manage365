@@ -53,19 +53,48 @@ function Set-CIPPUserJITAdmin {
         [string]$ApprovalRequestId
     )
 
-    if ($Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups') -and (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter)) {
-        $ApprovalTable = Get-CIPPTable -TableName 'JITAdminRequests'
-        $ParsedId = [guid]::Empty
-        $Approval = if ([guid]::TryParse($ApprovalRequestId, [ref]$ParsedId)) {
-            Get-CIPPAzDataTableEntity @ApprovalTable -Filter "PartitionKey eq 'JITAdminRequest' and RowKey eq '$ParsedId'"
-        }
-        $Covered = $Approval.State -eq 'Completed' -and $Approval.Tenant -eq $TenantFilter -and $Approval.TargetUser -eq $User.UserPrincipalName -and
-            @($Roles).Where({ $_ -and $_ -notin @($Approval.RoleIds | ConvertFrom-Json) }).Count -eq 0 -and
-            @($Groups).Where({ $_ -and $_ -notin @($Approval.GroupIds | ConvertFrom-Json) }).Count -eq 0
-        if (-not $Covered) {
-            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): no approved JIT Admin request covers it"
+    if ($Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups')) {
+        # Enforce the JIT Role Template at the write path so scheduled tasks cannot bypass the
+        # HTTP-endpoint gates. Caller identity is required for grant actions.
+        if (-not $Headers) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): caller identity headers are required for role or group grants"
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
             throw $Message
+        }
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): calling principal roles could not be determined"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+        if ($AllowedRoles.Restricted) {
+            if ($Action -in @('AddGroups', 'AddRolesAndGroups') -and @($Groups).Where({ $_ }).Count -gt 0) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): group membership elevation is not permitted for template-restricted callers"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+            $ForbiddenRoles = @($Roles | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
+            if ($ForbiddenRoles.Count -gt 0) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): role(s) outside the JIT Role Template allow-list ($($ForbiddenRoles -join ', '))"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+
+        if (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter) {
+            $ApprovalTable = Get-CIPPTable -TableName 'JITAdminRequests'
+            $ParsedId = [guid]::Empty
+            $Approval = if ([guid]::TryParse($ApprovalRequestId, [ref]$ParsedId)) {
+                Get-CIPPAzDataTableEntity @ApprovalTable -Filter "PartitionKey eq 'JITAdminRequest' and RowKey eq '$ParsedId'"
+            }
+            $Covered = $Approval.State -eq 'Completed' -and $Approval.Tenant -eq $TenantFilter -and $Approval.TargetUser -eq $User.UserPrincipalName -and
+                @($Roles).Where({ $_ -and $_ -notin @($Approval.RoleIds | ConvertFrom-Json) }).Count -eq 0 -and
+                @($Groups).Where({ $_ -and $_ -notin @($Approval.GroupIds | ConvertFrom-Json) }).Count -eq 0
+            if (-not $Covered) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): no approved JIT Admin request covers it"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
         }
     }
 

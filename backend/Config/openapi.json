@@ -4974,7 +4974,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/AddMSPApp": {
@@ -10816,7 +10816,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/EditMalwareFilter": {
@@ -31579,7 +31579,7 @@
                     "items": {
                       "$ref": "#/components/schemas/LabelValue"
                     },
-                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here."
+                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here. Group membership elevation is refused for restricted callers — templates are role-id allow-lists and have no permitted-group set."
                   },
                   "ApprovalRequestId": {
                     "type": "string",
@@ -87977,7 +87977,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/RemoveOutboundSpamFilter": {

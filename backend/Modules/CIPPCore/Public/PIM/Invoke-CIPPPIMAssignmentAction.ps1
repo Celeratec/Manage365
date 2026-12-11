@@ -99,6 +99,24 @@ function Invoke-CIPPPIMAssignmentAction {
     if ([string]::IsNullOrWhiteSpace($DirectoryScopeId)) { $DirectoryScopeId = '/' }
     if ([string]::IsNullOrWhiteSpace($Justification)) { $Justification = 'Changed via CIPP' }
 
+    # Enforce the JIT Role Template at the write path so scheduled tasks cannot bypass the
+    # HTTP-endpoint gates. Remove stays unrestricted.
+    if ($Action -in @('ConvertToEligible', 'GrantEligible', 'GrantActive', 'Extend', 'Renew')) {
+        if (-not $Headers) {
+            throw 'Caller identity headers are required for PIM role grant or elevate actions.'
+        }
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            throw 'The roles of the calling principal could not be determined, so this PIM assignment cannot be authorized.'
+        }
+        if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
+            throw "You are not permitted to assign role '$RoleDefinitionId'."
+        }
+        if (Get-CIPPJITAdminApprovalRequirement -Roles @($RoleDefinitionId) -TenantFilter $TenantFilter) {
+            throw 'This role assignment requires approval. Raise a JIT Admin request so it can be approved.'
+        }
+    }
+
     $PIMCapable = [bool](Test-CIPPStandardLicense -StandardName 'PIMRoleAssignment' -TenantFilter $TenantFilter -Preset EntraP2 -SkipLog)
     if (-not $PIMCapable) {
         throw [System.ArgumentException]::new("Tenant $TenantFilter is not licensed for Entra ID P2 / Privileged Identity Management, so PIM assignment changes are not available. Assignments can still be removed from the PIM page.")

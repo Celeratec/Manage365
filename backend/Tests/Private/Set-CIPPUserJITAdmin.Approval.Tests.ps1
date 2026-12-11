@@ -3,17 +3,20 @@ BeforeAll {
     function Get-CIPPTable { param($TableName) @{ TableName = $TableName } }
     function Get-CIPPAzDataTableEntity { param($TableName, $Filter) }
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Set-CIPPUserJITAdmin.ps1')
 
     $RequestId = '11111111-1111-1111-1111-111111111111'
     $Role = '62e90394-69f5-4237-9190-012177145e10'
-    $Grant = @{ TenantFilter = 'contoso.com'; User = @{ UserPrincipalName = 'jit@contoso.com' }; Roles = @($Role); Action = 'AddRoles' }
+    $Headers = @{ 'x-ms-client-principal' = 'e30=' }
+    $Grant = @{ TenantFilter = 'contoso.com'; User = @{ UserPrincipalName = 'jit@contoso.com' }; Roles = @($Role); Action = 'AddRoles'; Headers = $Headers }
 }
 
 Describe 'Set-CIPPUserJITAdmin approval guard' {
     BeforeEach {
         Mock Get-CIPPJITAdminApprovalRequirement { [pscustomobject]@{ ApproverRoles = @('admin'); RequiredApprovals = 1 } }
+        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
         Mock Get-CIPPAzDataTableEntity {
             [pscustomobject]@{ State = 'Completed'; Tenant = 'contoso.com'; TargetUser = 'jit@contoso.com'; RoleIds = "[`"$Role`"]"; GroupIds = '[]' }
         }
@@ -44,5 +47,22 @@ Describe 'Set-CIPPUserJITAdmin approval guard' {
         Mock Get-CIPPJITAdminApprovalRequirement { [pscustomobject]@{ ApproverRoles = @('admin'); RequiredApprovals = 1 } }
         $Removal = $Grant.Clone(); $Removal.Action = 'RemoveRoles'
         { Set-CIPPUserJITAdmin @Removal -WhatIf } | Should -Not -Throw
+    }
+
+    It 'blocks grant actions without caller identity headers' {
+        $NoHeaders = @{ TenantFilter = 'contoso.com'; User = @{ UserPrincipalName = 'jit@contoso.com' }; Roles = @($Role); Action = 'AddRoles' }
+        { Set-CIPPUserJITAdmin @NoHeaders -WhatIf } | Should -Throw '*caller identity headers*'
+    }
+
+    It 'blocks group elevation when the caller is template-restricted' {
+        Mock Get-CIPPJITAdminAllowedRoles {
+            [pscustomobject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @($Role) }
+        }
+        Mock Get-CIPPJITAdminApprovalRequirement { }
+        $Groups = $Grant.Clone()
+        $Groups.Action = 'AddGroups'
+        $Groups.Groups = @('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+        $Groups.Roles = @()
+        { Set-CIPPUserJITAdmin @Groups -WhatIf } | Should -Throw '*group membership elevation*'
     }
 }

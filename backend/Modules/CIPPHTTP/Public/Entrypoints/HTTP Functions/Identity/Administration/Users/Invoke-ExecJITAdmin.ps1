@@ -131,11 +131,29 @@ function Invoke-ExecJITAdmin {
 
     # Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role).
     # Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we
-    # trust its result rather than swallowing errors here.
+    # trust its result rather than swallowing errors here. Group membership elevation is refused
+    # for restricted callers — templates are role-id allow-lists and have no permitted-group set.
     $RequestedRoles = @($Request.Body.AdminRoles.value | Where-Object { $_ })
-    if ($RequestedRoles.Count -gt 0) {
+    $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
+    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            $ErrorMessage = 'The roles of the calling principal could not be determined, so this JIT Admin elevation cannot be authorized.'
+            Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::Forbidden
+                    Body       = @{'Results' = @($ErrorMessage) }
+                })
+        }
         if ($AllowedRoles.Restricted) {
+            if ($RequestedGroups.Count -gt 0) {
+                $ErrorMessage = 'Group membership elevation is not permitted for callers restricted by a JIT Role Template.'
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
             $ForbiddenRoles = @($RequestedRoles | Where-Object { $AllowedRoles.AllowedRoleIds -notcontains $_ })
             if ($ForbiddenRoles.Count -gt 0) {
                 $ForbiddenLabels = @($Request.Body.AdminRoles | Where-Object { $ForbiddenRoles -contains $_.value } | ForEach-Object { $_.label ?? $_.value })

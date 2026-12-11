@@ -393,6 +393,7 @@ function Test-CIPPAccess {
                         ($GroupTarget ?? $Request.Query.tenantFilter),
                         $Request.Body.tenantFilter,
                         $Request.Query.tenantId,
+                        $Request.Query.tenant,
                         $Request.Body.tenantId,
                         $Request.Body.tenant,
                         $Request.Body.tenants,
@@ -488,17 +489,17 @@ function Test-CIPPAccess {
                 $AccessTimings['EvaluatePermissions'] = $swPermissionEval.Elapsed.TotalMilliseconds
 
                 # AnyTenant still skips denial when only Query.tenantFilter is set (legacy).
-                # Bulk deploy handlers (Entrypoint,AnyTenant) put targets in the body under
-                # selectedTenants / tenants / tenant / tenantId / tenantFilter — those must
-                # still be scoped, otherwise customerId/defaultDomainName spoofing slips through.
-                $BodyNamedTenants = @(
+                # Bulk deploy handlers and ListExternalTenantInfo put the acted-on tenant in body
+                # keys or Query.tenant — those must still be scoped.
+                $NamedTenantsForceScope = @(
                     $Request.Body.tenantFilter
                     $Request.Body.tenantId
                     $Request.Body.tenant
                     $Request.Body.tenants
                     $Request.Body.selectedTenants
+                    $Request.Query.tenant
                 ).Where({ $null -ne $_ }, 'First').Count -gt 0
-                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $BodyNamedTenants)) {
+                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $NamedTenantsForceScope)) {
                     # Say why, naming only the tenant the caller asked for and roles they hold. A tenant that
                     # does not exist reads the same as one outside every role, so this cannot list tenants.
                     $Name = $DeniedTarget.Name

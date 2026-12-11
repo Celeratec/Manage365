@@ -23,9 +23,12 @@ BeforeAll {
     function Get-CIPPTable { param($TableName) @{} }
     function Get-CIPPAzDataTableEntity { param($Filter) }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
 
     $script:GA = '62e90394-69f5-4237-9190-012177145e10'
     $script:Target = 'user-1'
+    $script:Headers = @{ 'x-ms-client-principal' = 'e30=' }
 
     function New-Row {
         param([string]$Principal = 'user-1', [string]$Type = 'Permanent', [string]$MemberType = 'Direct', [string]$PrincipalType = 'User', [string]$Role = $script:GA, [string]$AppId = $null, [datetime]$End = [datetime]::MinValue)
@@ -47,7 +50,8 @@ BeforeAll {
 
     function Invoke-Convert {
         param([hashtable]$Extra = @{})
-        Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action ConvertToEligible -PrincipalId $script:Target -RoleDefinitionId $script:GA -AssignmentType Permanent -Justification 'test' @Extra
+        if (-not $Extra.ContainsKey('Headers')) { $Extra['Headers'] = $script:Headers }
+        Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action ConvertToEligible -PrincipalId $script:Target -RoleDefinitionId $script:GA -AssignmentType Permanent -Justification 'test' @Extra -Headers $script:Headers
     }
 }
 
@@ -60,6 +64,8 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
         Mock Get-CIPPTable { @{} }
         Mock Get-CIPPAzDataTableEntity { $null }
         Mock Write-LogMessage {}
+        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+        Mock Get-CIPPJITAdminApprovalRequirement { }
         Mock Start-Sleep {}
         Mock New-GraphPOSTRequest {
             $script:Posts.Add([pscustomobject]@{ Uri = $uri; Body = ($body | ConvertFrom-Json); Type = $type })
@@ -171,7 +177,7 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
     Context 'GrantActive' {
         It 'posts a time-bound assignment within the cap' {
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'PT4H' -Justification 'test'
+            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'PT4H' -Justification 'test' -Headers $script:Headers
             $Result.state | Should -Be 'success'
             $script:Posts.Count | Should -Be 1
             $script:Posts[0].Uri | Should -Match 'roleAssignmentScheduleRequests$'
@@ -181,7 +187,7 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
         It 'does not let the JIT admin MaxDuration setting shorten a PIM assignment' {
             Mock Get-CIPPAzDataTableEntity { [pscustomobject]@{ MaxDuration = 'PT1H' } }
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'P30D' -Justification 'test'
+            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'P30D' -Justification 'test' -Headers $script:Headers
             $Result.state | Should -Be 'success'
             $script:Posts[0].Body.scheduleInfo.expiration.duration | Should -Be 'P30D'
         }
@@ -189,7 +195,7 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
         It 'posts <_> as afterDuration' -ForEach @('PT1H', 'P30D', 'P365D') {
             $ExpectedDuration = $_
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration $ExpectedDuration -Justification 'test'
+            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration $ExpectedDuration -Justification 'test' -Headers $script:Headers
             $Result.state | Should -Be 'success'
             $script:Posts[0].Body.scheduleInfo.expiration.type | Should -Be 'afterDuration'
             $script:Posts[0].Body.scheduleInfo.expiration.duration | Should -Be $ExpectedDuration
@@ -197,13 +203,13 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
 
         It 'rejects an active assignment longer than 365 days' {
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'P366D' -Justification 'test' } | Should -Throw '*P365D*' -ExceptionType ([System.ArgumentException])
+            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Duration 'P366D' -Justification 'test' -Headers $script:Headers } | Should -Throw '*P365D*' -ExceptionType ([System.ArgumentException])
             Should -Invoke New-GraphPOSTRequest -Times 0 -Exactly
         }
 
         It 'rejects an end date in the past' {
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Eligible'), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime ([datetime]::UtcNow.AddHours(-1)) -Justification 'test' } | Should -Throw '*not in the future*' -ExceptionType ([System.ArgumentException])
+            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime ([datetime]::UtcNow.AddHours(-1)) -Justification 'test' -Headers $script:Headers } | Should -Throw '*not in the future*' -ExceptionType ([System.ArgumentException])
             Should -Invoke New-GraphPOSTRequest -Times 0 -Exactly
         }
 
@@ -218,7 +224,7 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
 
         It 'grants eligibility with adminAssign and does not remove an active assignment' {
             Mock Get-CIPPPIMRoleAssignments { @((New-Row -Principal 'user-1' -Type 'Active' -End ([datetime]::UtcNow.AddHours(2))), (New-Row -Principal 'user-2')) | Where-Object { -not $PrincipalId -or $_.PrincipalId -eq $PrincipalId } }
-            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantEligible -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Active -Duration 'P180D' -Justification 'test'
+            $Result = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantEligible -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Active -Duration 'P180D' -Justification 'test' -Headers $script:Headers
             $Result.state | Should -Be 'success'
             $script:Posts.Count | Should -Be 1
             $script:Posts[0].Uri | Should -Match 'roleEligibilityScheduleRequests$'
@@ -228,7 +234,7 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
         }
 
         It 'refuses without an expiration' {
-            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Justification 'test' } | Should -Throw '*needs a Duration or EndDateTime*' -ExceptionType ([System.ArgumentException])
+            { Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -Justification 'test' -Headers $script:Headers } | Should -Throw '*needs a Duration or EndDateTime*' -ExceptionType ([System.ArgumentException])
             Should -Invoke New-GraphPOSTRequest -Times 0 -Exactly
         }
 
@@ -239,13 +245,13 @@ Describe 'Invoke-CIPPPIMAssignmentAction' {
             $End = [datetime]::SpecifyKind([datetime]::UtcNow.AddDays(30).Date.AddHours(8).AddMinutes(6).AddSeconds(36), 'Utc')
             $UtcText = $End.ToString('yyyy-MM-dd') + ' 08:06'
             $PerthText = $End.ToString('yyyy-MM-dd') + ' 16:06'
-            $Perth = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test' -TimeZone 'Australia/Perth'
+            $Perth = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test' -TimeZone 'Australia/Perth' -Headers $script:Headers
             $Perth.resultText | Should -Match "until $PerthText \(Australia/Perth\)\.$"
             $Perth.After | Should -Be "Active until $PerthText (Australia/Perth)"
             $Perth.EndDateTime | Should -Be $End -Because 'the zone only changes the wording, never the stored end'
-            $Unknown = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test' -TimeZone 'Mars/Olympus_Mons'
+            $Unknown = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test' -TimeZone 'Mars/Olympus_Mons' -Headers $script:Headers
             $Unknown.resultText | Should -Match "until $UtcText UTC\.$"
-            $None = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test'
+            $None = Invoke-CIPPPIMAssignmentAction -TenantFilter 'contoso.onmicrosoft.com' -Action GrantActive -PrincipalId 'user-1' -RoleDefinitionId $script:GA -AssignmentType Eligible -EndDateTime $End -Justification 'test' -Headers $script:Headers
             $None.resultText | Should -Match "until $UtcText UTC\.$"
             # the Graph request itself always carries the UTC instant
             ([datetime]$script:Posts[-1].Body.scheduleInfo.expiration.endDateTime).ToUniversalTime().ToString('s') | Should -Be $End.ToString('s')
