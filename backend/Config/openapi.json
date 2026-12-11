@@ -49671,6 +49671,75 @@
         "x-cipp-role": "Sharepoint.Site.ReadWrite"
       }
     },
+    "/api/ExecTenantCPVRefresh": {
+      "post": {
+        "summary": "ExecTenantCPVRefresh",
+        "operationId": "ExecTenantCPVRefresh",
+        "tags": [
+          "Tenant > Administration > Tenant"
+        ],
+        "description": "Guarded single-tenant CPV permissions refresh. dryRun/preview defaults to true. Never\nresets the service principal (ResetSP / reset / Partner Center applicationconsents DELETE\nare refused). Requires tenantFilter, ticketNumber (6 to 8 digits), and reason. Refuses\nAllTenants, tenant groups, PartnerTenant, the partner tenant id, unknown tenants, and\ndirectTenant privilege. Execute applies Set-CIPPCPVConsent -ResetSP false only when the\nCIPP-SAM principal is missing, then CIPPDefaults app/delegated permissions and SAM admin\nroles. A durable 10-minute per-tenant cooldown applies to execute.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "429": {
+            "description": "Throttled by the upstream Microsoft API"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Tenant.CPV.ReadWrite"
+      }
+    },
     "/api/ExecTenantGroup": {
       "post": {
         "summary": "Entrypoint for tenant group management",

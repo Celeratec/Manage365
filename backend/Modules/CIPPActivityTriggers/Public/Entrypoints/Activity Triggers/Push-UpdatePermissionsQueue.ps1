@@ -97,33 +97,7 @@ function Push-UpdatePermissionsQueue {
         }
     } finally {
         try {
-            $CpvTable = Get-CIPPTable -TableName cpvtenants
-            $unixtime = [int64](([datetime]::UtcNow) - (Get-Date '1/1/1970')).TotalSeconds
-            $GraphRequest = @{
-                LastApply     = "$unixtime"
-                LastStatus    = "$Status"
-                applicationId = "$($env:ApplicationID)"
-                Tenant        = "$($Item.customerId)"
-                PartitionKey  = 'Tenant'
-                RowKey        = "$($Item.customerId)"
-            }
-            if ($FailureMessage) {
-                $GraphRequest.LastError = "$FailureMessage"
-            }
-
-            # Failed re-consent counter drives the reset escalation; cleared on success.
-            if ($Status -eq 'Success') {
-                $GraphRequest.ConsentAttempts = '0'
-            } elseif ($ConsentAttempted) {
-                $GraphRequest.ConsentAttempts = "$($Attempts + 1)"
-            } elseif ($ConsentRow.ConsentAttempts) {
-                $GraphRequest.ConsentAttempts = "$($ConsentRow.ConsentAttempts)"
-            }
-            # The row is replaced, not merged - carry these forward or the weekly limit re-arms.
-            if ($ResetSP) { $GraphRequest.LastResetUtc = ([datetime]::UtcNow.ToString('o')) }
-            elseif ($ConsentRow.LastResetUtc) { $GraphRequest.LastResetUtc = "$($ConsentRow.LastResetUtc)" }
-
-            Add-CIPPAzDataTableEntity @CpvTable -Entity $GraphRequest -Force
+            $null = Save-CIPPCPVTenantRow -CustomerId $Item.customerId -Status $Status -FailureMessage $FailureMessage -ConsentRow $ConsentRow -ConsentAttempted $ConsentAttempted -Attempts $Attempts -ResetSP $ResetSP
         } catch {
             Write-Information "Failed to persist cpvtenants row for $($Item.displayName): $($_.Exception.Message)"
         }

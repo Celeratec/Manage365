@@ -18,8 +18,15 @@ BeforeAll {
     function Set-CIPPSAMAdminRoles { param($TenantFilter) }
     function Write-LogMessage { param($message, $tenant, $tenantId, $API, $Sev, $Headers, $LogData) }
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
+    function Save-CIPPCPVTenantRow {
+        param($CustomerId, $Status, $FailureMessage, $ConsentRow, [bool]$ConsentAttempted, [int]$Attempts, [bool]$ResetSP)
+    }
 
     . $FunctionPath
+    $SavePath = Get-ChildItem -Path (Join-Path $RepoRoot 'Modules') -Recurse -Filter 'Save-CIPPCPVTenantRow.ps1' -File -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+    if (-not $SavePath) { throw 'Could not locate Save-CIPPCPVTenantRow.ps1 under Modules/' }
+    . $SavePath
 
     $script:CurrentAppId = '11111111-1111-1111-1111-111111111111'
     $env:ApplicationID = $script:CurrentAppId
@@ -42,6 +49,23 @@ Describe 'Push-UpdatePermissionsQueue CPV consent gate' {
             $script:ConsentCalls.Add([pscustomobject]@{ TenantFilter = $TenantFilter; ResetSP = [bool]$ResetSP })
         }
         Mock -CommandName Add-CIPPAzDataTableEntity -MockWith { $script:WrittenRow = $Entity }
+        Mock -CommandName Save-CIPPCPVTenantRow -MockWith {
+            $Entity = @{
+                LastStatus    = "$Status"
+                applicationId = "$($env:ApplicationID)"
+                Tenant        = "$CustomerId"
+                PartitionKey  = 'Tenant'
+                RowKey        = "$CustomerId"
+            }
+            if ($FailureMessage) { $Entity.LastError = "$FailureMessage" }
+            if ($Status -eq 'Success') { $Entity.ConsentAttempts = '0' }
+            elseif ($ConsentAttempted) { $Entity.ConsentAttempts = "$($Attempts + 1)" }
+            elseif ($ConsentRow.ConsentAttempts) { $Entity.ConsentAttempts = "$($ConsentRow.ConsentAttempts)" }
+            if ($ResetSP) { $Entity.LastResetUtc = ([datetime]::UtcNow.ToString('o')) }
+            elseif ($ConsentRow.LastResetUtc) { $Entity.LastResetUtc = "$($ConsentRow.LastResetUtc)" }
+            $script:WrittenRow = $Entity
+            return $Entity
+        }
         Mock -CommandName Add-CIPPApplicationPermission -MockWith { @('Succeeded') }
         Mock -CommandName Add-CIPPDelegatedPermission -MockWith { @('Succeeded') }
         Mock -CommandName Set-CIPPSAMAdminRoles -MockWith { }
