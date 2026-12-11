@@ -22,8 +22,6 @@ function Invoke-ExecRestoreBackup {
         'CommunityRepos'
         'Domains'
         'GraphPresets'
-        'GDAPRoles'
-        'GDAPRoleTemplates'
         'ExcludedLicenses'
     )
 

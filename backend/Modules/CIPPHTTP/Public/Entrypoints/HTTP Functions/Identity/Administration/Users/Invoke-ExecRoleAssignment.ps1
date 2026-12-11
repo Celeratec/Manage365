@@ -15,6 +15,15 @@ function Invoke-ExecRoleAssignment {
     $UserPrincipalName = $Request.Body.userPrincipalName
     $DisplayName = $Request.Body.displayName
     $Reason = $Request.Body.reason ?? 'No reason provided'
+    # userId is pasted into Graph paths; reject anything that is not a GUID.
+    $ParsedUserId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$UserId, [ref]$ParsedUserId)) {
+        return [HttpResponseContext]@{
+            StatusCode = [HttpStatusCode]::BadRequest
+            Body       = @{ 'Results' = @('userId must be a GUID.') }
+        }
+    }
+    $UserId = $ParsedUserId.ToString('D')
 
     # Normalize action to a single string. An array such as ["Add","Noop"] makes `-in` false
     # while `switch` still dispatches Add, which would skip the JIT gate below.

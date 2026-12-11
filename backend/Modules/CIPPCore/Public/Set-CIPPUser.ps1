@@ -98,8 +98,11 @@ function Set-CIPPUser {
                 $BodyToShip | Add-Member -NotePropertyName $Prop -NotePropertyValue $null -Force
             }
         }
+        # Never let defaultAttributes/customData inject credential fields into the PATCH body.
+        $BlockedProfileProps = @('password', 'passwordProfile', 'passwordPolicies')
         if ($UserObj.defaultAttributes) {
             $UserObj.defaultAttributes | Get-Member -MemberType NoteProperty | ForEach-Object {
+                if ($_.Name -in $BlockedProfileProps) { return }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.defaultAttributes.$($_.Name).value)) {
                     Write-Host "Editing user and adding $($_.Name) with value $($UserObj.defaultAttributes.$($_.Name).value)"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.defaultAttributes.$($_.Name).value -Force
@@ -108,18 +111,21 @@ function Set-CIPPUser {
         }
         if ($UserObj.customData) {
             $UserObj.customData | Get-Member -MemberType NoteProperty | ForEach-Object {
+                if ($_.Name -in $BlockedProfileProps) { return }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.customData.$($_.Name))) {
                     Write-Host "Editing user and adding custom data $($_.Name) with value $($UserObj.customData.$($_.Name))"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.customData.$($_.Name) -Force
                 }
             }
         }
+        if ($UserObj.password -or $BodyToShip.passwordProfile) {
+            Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
+        }
         $bodyToShip = ConvertTo-Json -Depth 10 -InputObject $BodyToship -Compress
         $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $BodyToship -verbose
         $Results.Add( 'Success. The user has been edited.' )
         Write-LogMessage -API $APIName -tenant ($UserObj.tenantFilter) -headers $Headers -message "Edited user $($UserObj.DisplayName) with id $($UserObj.id)" -Sev Info
         if ($UserObj.password) {
-            Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
             $passwordProfile = [pscustomobject]@{'passwordProfile' = @{ 'password' = $UserObj.password; 'forceChangePasswordNextSignIn' = [boolean]$UserObj.MustChangePass } } | ConvertTo-Json
             $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $PasswordProfile -Verbose
             $Results.Add("Success. The password has been set to $($UserObj.password)")
@@ -262,18 +268,8 @@ function Set-CIPPUser {
             Write-Host "About to add $($UserObj.userPrincipalName) to $GroupName. Group ID is: $GroupID and type is: $GroupType"
 
             try {
-                if (& $UseExchangeForGroup $_.addedFields $ResolvedGroupTypes[$GroupID]) {
-                    Write-Host 'Adding to group via Add-DistributionGroupMember'
-                    $Params = @{ Identity = $GroupID; Member = $UserObj.id; BypassSecurityGroupManagerCheck = $true }
-                    $null = New-ExoRequest -tenantid $UserObj.tenantFilter -cmdlet 'Add-DistributionGroupMember' -cmdParams $params -UseSystemMailbox $true
-                } else {
-                    Write-Host 'Adding to group via Graph'
-                    $UserBody = [PSCustomObject]@{
-                        '@odata.id' = "https://graph.microsoft.com/beta/directoryObjects/$($UserObj.id)"
-                    }
-                    $UserBodyJSON = ConvertTo-Json -Compress -Depth 10 -InputObject $UserBody
-                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/`$ref" -tenantid $UserObj.tenantFilter -type POST -body $UserBodyJSON -Verbose
-                }
+                # Route through Add-CIPPGroupMember so the role-assignable JIT gate applies.
+                $null = Add-CIPPGroupMember -Headers $Headers -GroupType $GroupType -GroupId $GroupID -Member @($UserObj.id) -TenantFilter $UserObj.tenantFilter -APIName $APIName
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Added $($UserObj.DisplayName) to $GroupName group" -Sev Info
                 $Results.Add("Success. $($UserObj.DisplayName) has been added to $GroupName")
             } catch {
