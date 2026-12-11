@@ -21,9 +21,13 @@ function Assert-CIPPJITCredentialWriteAllowed {
         [string]$Action = 'Credential write'
     )
 
-    # Empty hashtables are truthy in PowerShell; require an actual principal blob.
-    if (-not $Headers -or [string]::IsNullOrWhiteSpace([string]$Headers.'x-ms-client-principal')) {
-        return
+    # Fail closed without caller identity — including scheduled tasks that dropped the principal.
+    # API clients authenticate via GUID principal-name without an x-ms-client-principal blob.
+    $ApiClientGuid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    $HasPrincipalBlob = $Headers -and -not [string]::IsNullOrWhiteSpace([string]$Headers.'x-ms-client-principal')
+    $HasApiClientName = $Headers -and ("$($Headers.'x-ms-client-principal-name')" -match $ApiClientGuid)
+    if (-not $HasPrincipalBlob -and -not $HasApiClientName) {
+        throw "$Action requires caller identity headers."
     }
 
     $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers

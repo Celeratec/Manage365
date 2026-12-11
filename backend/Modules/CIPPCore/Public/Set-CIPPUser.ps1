@@ -287,25 +287,18 @@ function Set-CIPPUser {
                 if ([guid]::TryParse([string]$GroupID, [ref]$ParsedGroupId)) {
                     $GroupID = $ParsedGroupId.ToString('D')
                 }
-                # Role-assignable groups grant directory roles via membership — same gate as Add-CIPPGroupMember.
-                $RoleAssignable = $false
-                try {
-                    $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupID`?`$select=id,isAssignableToRole" -tenantid $UserObj.tenantFilter
-                    $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
-                } catch {
-                    $RoleAssignable = $true
-                }
-                if ($RoleAssignable) {
+                # Privileged groups (role-assignable or AccessRoleGroups) — same gate as Add-CIPPGroupMember.
+                if (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupID -TenantFilter $UserObj.tenantFilter) {
                     $MustRefuse = $true
                     if ($Headers) {
                         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
                         $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
                     }
                     if ($MustRefuse) {
-                        throw "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                        throw "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
                     }
                     if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
-                        throw "Blocked adding members to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
+                        throw "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
                     }
                 }
 

@@ -110,15 +110,15 @@ function Invoke-EditGroup {
     if ($AddMembers) {
         # Role-assignable groups grant directory roles via membership. Refuse adds for callers capped
         # by a JIT Role Template so Edit Group cannot bypass Add-CIPPGroupMember / ExecJITAdmin.
-        if ([bool]$OrgGroup.isAssignableToRole) {
+        if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $UserObj.tenantFilter) {
             $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
             if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
-                $BlockedMsg = "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                $BlockedMsg = "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddMembers = @()
             } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
-                $BlockedMsg = "Blocked adding members to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
+                $BlockedMsg = "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddMembers = @()
@@ -191,17 +191,17 @@ function Invoke-EditGroup {
 
     $AddDevices = @($UserObj.AddDevice | Where-Object { $_ })
     if ($AddDevices.Count -gt 0) {
-        # Role-assignable groups grant directory roles via membership — refuse device adds for
+        # Privileged groups (role-assignable or AccessRoleGroups) — refuse device adds for
         # template-restricted callers the same way AddMembers is gated.
-        if ([bool]$OrgGroup.isAssignableToRole) {
+        if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $TenantId) {
             $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
             if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
-                $BlockedMsg = "Blocked adding devices to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                $BlockedMsg = "Blocked adding devices to privileged group '$GroupName': caller is restricted by a JIT Role Template."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddDevices = @()
             } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
-                $BlockedMsg = "Blocked adding devices to role-assignable group '$GroupName': this membership change requires an approved JIT Admin request."
+                $BlockedMsg = "Blocked adding devices to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
                 $Results.Add("Error - $BlockedMsg")
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
                 $AddDevices = @()
@@ -386,15 +386,35 @@ function Invoke-EditGroup {
     $AddOwners = $UserObj.AddOwner
     try {
         if ($AddOwners) {
-            if ($GroupType -notin @('Distribution List', 'Mail-Enabled Security')) {
+            if (Test-CIPPGroupMembershipElevationTarget -GroupId $CanonicalGroupId -TenantFilter $TenantId) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                    $BlockedMsg = "Blocked adding owners to privileged group '$GroupName': caller is restricted by a JIT Role Template."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                    $AddOwners = @()
+                } elseif (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantId -GroupOrTapElevation) {
+                    $BlockedMsg = "Blocked adding owners to privileged group '$GroupName': this ownership change requires an approved JIT Admin request."
+                    $Results.Add("Error - $BlockedMsg")
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message $BlockedMsg -Sev 'Alert'
+                    $AddOwners = @()
+                }
+            }
+            if ($AddOwners -and $GroupType -notin @('Distribution List', 'Mail-Enabled Security')) {
                 $AddOwners | ForEach-Object {
                     $Owner = $_.addedFields.userPrincipalName ?? $_.value
                     $ID = $_.value
+                    $ParsedOwnerId = [guid]::Empty
+                    if (-not [guid]::TryParse([string]$ID, [ref]$ParsedOwnerId)) {
+                        $Results.Add("Error - Invalid owner id for $Owner`: must be a GUID")
+                        return
+                    }
+                    $ID = $ParsedOwnerId.ToString('D')
 
                     $BulkRequests.Add(@{
                             id      = "addOwner-$Owner"
                             method  = 'POST'
-                            url     = "groups/$($GroupId)/owners/`$ref"
+                            url     = "groups/$($CanonicalGroupId)/owners/`$ref"
                             body    = @{
                                 '@odata.id' = $MemberODataBindString -f $ID
                             }

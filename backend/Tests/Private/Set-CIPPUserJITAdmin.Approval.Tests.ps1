@@ -3,7 +3,7 @@ BeforeAll {
     function Get-CIPPTable { param($TableName) @{ TableName = $TableName } }
     function Get-CIPPAzDataTableEntity { param($TableName, $Filter) }
     function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
-    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Set-CIPPUserJITAdmin.ps1')
 
@@ -16,7 +16,7 @@ BeforeAll {
 Describe 'Set-CIPPUserJITAdmin approval guard' {
     BeforeEach {
         Mock Get-CIPPJITAdminApprovalRequirement { [pscustomobject]@{ ApproverRoles = @('admin'); RequiredApprovals = 1 } }
-        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+        Mock Get-CIPPJITAdminAllowedRoles { [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
         Mock Get-CIPPAzDataTableEntity {
             [pscustomobject]@{ State = 'Completed'; Tenant = 'contoso.com'; TargetUser = 'jit@contoso.com'; RoleIds = "[`"$Role`"]"; GroupIds = '[]' }
         }

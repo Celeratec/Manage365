@@ -98,6 +98,13 @@ function Set-CIPPUserJITAdmin {
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
             throw $Message
         }
+        # Scheduler-only / settings-only roles must not grant directory roles just because they
+        # have no JIT template. Require Identity.Role.ReadWrite (or admin) on the write path.
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): caller does not hold Identity.Role.ReadWrite"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
         if ($AllowedRoles.Restricted) {
             if ($Action -in @('AddGroups', 'AddRolesAndGroups') -and @($Groups).Where({ $_ }).Count -gt 0) {
                 $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): group membership elevation is not permitted for template-restricted callers"

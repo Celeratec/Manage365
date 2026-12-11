@@ -38,10 +38,12 @@ function Get-CIPPJITAdminAllowedRoles {
         $Headers
     )
 
-    $Unrestricted = [PSCustomObject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() }
+    # CanAssignDirectoryRoles: write-path gates (Set-CIPPUserJITAdmin) require this so a
+    # scheduler-only custom role without a JIT template cannot grant directory roles.
+    $Unrestricted = [PSCustomObject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true }
     # Fail closed when the caller cannot be identified: Resolved=$false tells callers to refuse
     # rather than treating "unknown" as unrestricted.
-    $Denied = [PSCustomObject]@{ Resolved = $false; Restricted = $true; AllowedRoleIds = @() }
+    $Denied = [PSCustomObject]@{ Resolved = $false; Restricted = $true; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false }
 
     # API clients authenticate via EasyAuth AAD app id (GUID principal-name), not a user principal blob.
     # Identify by GUID principal-name; idp is only a positive hint — scheduled tasks may drop idp.
@@ -106,6 +108,26 @@ function Get-CIPPJITAdminAllowedRoles {
         }
     }
 
+    # Whether this caller holds Identity.Role.ReadWrite (or admin). Write-path gates need this
+    # so a scheduler-only role without a JIT template cannot grant directory roles.
+    $CanAssignDirectoryRoles = $false
+    if ($CallingUser.userRoles -contains 'admin' -or $CallingUser.userRoles -contains 'superadmin') {
+        $CanAssignDirectoryRoles = $true
+    } else {
+        foreach ($RoleName in @($CallingUser.userRoles)) {
+            if ($RoleName -in @('anonymous', 'authenticated')) { continue }
+            try {
+                $RolePerms = Get-CIPPRolePermissions -RoleName $RoleName
+                if (@($RolePerms.Permissions) -contains 'Identity.Role.ReadWrite') {
+                    $CanAssignDirectoryRoles = $true
+                    break
+                }
+            } catch {
+                Write-Warning "JIT allowed-roles: failed to read permissions for '$RoleName': $($_.Exception.Message)"
+            }
+        }
+    }
+
     # admin/superadmin people are unaffected by custom roles (CIPP convention) -> never restricted.
     # Do not apply that exemption to API clients.
     if (-not $IsApiClient -and ($CallingUser.userRoles -contains 'admin' -or $CallingUser.userRoles -contains 'superadmin')) {
@@ -120,9 +142,14 @@ function Get-CIPPJITAdminAllowedRoles {
     # let a capped operator mint an editor client and grant Global Administrator.
     if ($CustomRoleNames.Count -eq 0) {
         if ($IsApiClient) {
-            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @() }
+            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false }
         }
-        return $Unrestricted
+        return [PSCustomObject]@{
+            Resolved                 = $true
+            Restricted               = $false
+            AllowedRoleIds           = @()
+            CanAssignDirectoryRoles  = $CanAssignDirectoryRoles
+        }
     }
 
     $Table = Get-CIPPTable -tablename 'CustomRoles'
@@ -192,9 +219,14 @@ function Get-CIPPJITAdminAllowedRoles {
     # untemplated role the operator already holds — fail closed instead.
     if ($TemplatedSets.Count -eq 0) {
         if ($IsApiClient) {
-            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @() }
+            return [PSCustomObject]@{ Resolved = $true; Restricted = $true; AllowedRoleIds = @(); CanAssignDirectoryRoles = $false }
         }
-        return $Unrestricted
+        return [PSCustomObject]@{
+            Resolved                = $true
+            Restricted              = $false
+            AllowedRoleIds          = @()
+            CanAssignDirectoryRoles = $CanAssignDirectoryRoles
+        }
     }
 
     # Restricted: the allow-list is the intersection of every templated role's set (most restrictive wins).
@@ -208,8 +240,9 @@ function Get-CIPPJITAdminAllowedRoles {
     }
 
     return [PSCustomObject]@{
-        Resolved       = $true
-        Restricted     = $true
-        AllowedRoleIds = @($Intersection)
+        Resolved                = $true
+        Restricted              = $true
+        AllowedRoleIds          = @($Intersection)
+        CanAssignDirectoryRoles = $CanAssignDirectoryRoles
     }
 }

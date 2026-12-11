@@ -40,57 +40,28 @@ function Add-CIPPGroupMember {
         $Group = Get-CIPPGroupType -GroupId $GroupId -TenantFilter $TenantFilter -FallbackGroupType $GroupType
         $GroupName = $Group.DisplayName
 
-        # Role-assignable groups and CIPP AccessRoleGroups mappings grant elevated access via
+        # Privileged groups (role-assignable or AccessRoleGroups) grant elevated access via
         # membership. Refuse the add for template-restricted callers, and fail closed when identity
-        # headers are missing (scheduled tasks) or the group's role-assignable flag cannot be read.
-        if ($GroupId) {
-            # Reject path-injection characters that retarget Graph URLs; canonicalize GUIDs when present.
-            if ("$GroupId" -match '[/?#\\]|(\.\.)') {
-                $Message = "Blocked adding members to group '$GroupName': group id contains illegal path characters."
-                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
-                throw $Message
-            }
+        # headers are missing (scheduled tasks).
+        if ($GroupId -and (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupId -TenantFilter $TenantFilter)) {
             $ParsedGroupId = [guid]::Empty
             if ([guid]::TryParse([string]$GroupId, [ref]$ParsedGroupId)) {
                 $GroupId = $ParsedGroupId.ToString('D')
             }
-
-            $RoleAssignable = $false
-            try {
-                $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,isAssignableToRole" -tenantid $TenantFilter
-                $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
-            } catch {
-                Write-Warning "Add-CIPPGroupMember: could not read isAssignableToRole for '$GroupId': $($_.Exception.Message)"
-                $RoleAssignable = $true
+            $MustRefuse = $true
+            if ($Headers) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
             }
-
-            $IsAccessRoleGroup = $false
-            try {
-                $AccessGroupsTable = Get-CippTable -TableName AccessRoleGroups
-                $AccessGroups = @(Get-CIPPAzDataTableEntity @AccessGroupsTable -Filter "PartitionKey eq 'AccessRoleGroups'")
-                $IsAccessRoleGroup = @($AccessGroups | Where-Object { $_.GroupId -eq $GroupId }).Count -gt 0
-            } catch {
-                # AccessRoleGroups is partner-tenant CIPP config; a read failure must not block every
-                # customer-tenant membership write. Role-assignable still fails closed below.
-                Write-Warning "Add-CIPPGroupMember: could not read AccessRoleGroups for '$GroupId': $($_.Exception.Message)"
+            if ($MustRefuse) {
+                $Message = "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
             }
-
-            if ($RoleAssignable -or $IsAccessRoleGroup) {
-                $MustRefuse = $true
-                if ($Headers) {
-                    $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
-                    $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
-                }
-                if ($MustRefuse) {
-                    $Message = "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
-                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
-                    throw $Message
-                }
-                if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation) {
-                    $Message = "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
-                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
-                    throw $Message
-                }
+            if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation) {
+                $Message = "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
             }
         }
 

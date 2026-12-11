@@ -81,17 +81,9 @@ function Set-CIPPCopyGroupMembers {
         if ($CallerRestricted) {
             $Filtered = [System.Collections.Generic.List[object]]::new()
             foreach ($Group in $Memberships) {
-                $RoleAssignable = $false
-                try {
-                    $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$($Group.id)?`$select=id,isAssignableToRole" -tenantid $TenantFilter
-                    $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
-                } catch {
-                    # Fail closed when the role-assignable flag cannot be read.
-                    $RoleAssignable = $true
-                }
-                if ($RoleAssignable) {
+                if (Test-CIPPGroupMembershipElevationTarget -GroupId $Group.id -TenantFilter $TenantFilter) {
                     $GroupLabel = if ([string]::IsNullOrWhiteSpace($Group.displayName)) { $Group.id } else { $Group.displayName }
-                    $Skipped.Add("Skipped $($GroupLabel): role-assignable group blocked for JIT-restricted or unidentified caller.")
+                    $Skipped.Add("Skipped $($GroupLabel): privileged group blocked for JIT-restricted or unidentified caller.")
                 } else {
                     $Filtered.Add($Group)
                 }
