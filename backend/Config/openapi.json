@@ -51694,9 +51694,10 @@
           {
             "name": "CleanupStale",
             "in": "query",
+            "description": "Query strings are literal \"true\"; PowerShell's `\"true\" -eq $true` is False (bool→\"True\").",
             "required": false,
             "schema": {
-              "type": "boolean"
+              "type": "string"
             }
           },
           {
@@ -51717,6 +51718,9 @@
                   "type": "object",
                   "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
                   "properties": {
+                    "BackendVersions": {
+                      "x-cipp-field-source": "backend"
+                    },
                     "LocalCIPPAPIVersion": {
                       "x-cipp-field-source": "backend"
                     },
