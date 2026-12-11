@@ -29,6 +29,29 @@ function Invoke-ExecRoleAssignment {
         @($Request.Body.roles)
     }
 
+    # Apply the same JIT Role Template allow-list and approval gate that ExecJITAdmin uses, so
+    # this direct assignment path cannot grant privileged roles the JIT policy would refuse.
+    if ($Action -in @('Add', 'AddTemporary') -and @($Roles).Count -gt 0) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.Restricted) {
+            $ForbiddenRoles = @($Roles | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
+            if ($ForbiddenRoles.Count -gt 0) {
+                $ForbiddenLabels = @($Request.Body.roles | Where-Object { $ForbiddenRoles -contains ($_.value ?? $_) } | ForEach-Object { $_.label ?? $_.value ?? $_ })
+                if ($ForbiddenLabels.Count -eq 0) { $ForbiddenLabels = $ForbiddenRoles }
+                return [HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::Forbidden
+                    Body       = @{ 'Results' = @("You are not permitted to assign the following role(s): $($ForbiddenLabels -join ', ')") }
+                }
+            }
+        }
+        if (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter) {
+            return [HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::Forbidden
+                Body       = @{ 'Results' = @('This role assignment requires approval. Raise a JIT Admin request so it can be approved.') }
+            }
+        }
+    }
+
     $Results = [System.Collections.Generic.List[object]]::new()
 
     try {

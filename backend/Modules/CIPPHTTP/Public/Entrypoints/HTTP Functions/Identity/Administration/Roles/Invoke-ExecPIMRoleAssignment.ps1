@@ -56,6 +56,18 @@ function Invoke-ExecPIMRoleAssignment {
     if ([string]::IsNullOrWhiteSpace($Justification)) {
         return (& $Fail 'A justification is required.')
     }
+
+    # Grant / elevate paths must honor the same JIT Role Template and approval policy as
+    # ExecJITAdmin / ExecRoleAssignment. Remove stays unrestricted so an approved elevation can still be wound down.
+    if ($Action -in @('ConvertToEligible', 'GrantEligible', 'GrantActive', 'Extend', 'Renew')) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
+            return (& $Fail "You are not permitted to assign role '$RoleDefinitionId'." ([HttpStatusCode]::Forbidden))
+        }
+        if (Get-CIPPJITAdminApprovalRequirement -Roles @($RoleDefinitionId) -TenantFilter $TenantFilter) {
+            return (& $Fail 'This role assignment requires approval. Raise a JIT Admin request so it can be approved.' ([HttpStatusCode]::Forbidden))
+        }
+    }
     if ("$Duration" -match '^\s*(noExpiration|permanent|never|none|unlimited)\s*$' -or "$EndDateTimeRaw" -match '^\s*(noExpiration|permanent|never|none|unlimited)\s*$') {
         return (& $Fail 'Permanent (no-expiration) assignments cannot be created through CIPP. Supply a duration or an end date.')
     }

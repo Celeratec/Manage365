@@ -383,18 +383,59 @@ function Test-CIPPAccess {
                 $Targets = [System.Collections.Generic.List[object]]::new()
                 $ExplicitTargets = $PSBoundParameters.ContainsKey('TenantFilter')
                 $GroupTarget = if ($TenantGroup -and -not $ExplicitTargets) { [PSCustomObject]@{ type = 'Group'; value = $TenantGroup; label = (Get-TenantGroups -GroupId $TenantGroup).Name } }
-                $Sources = if ($ExplicitTargets) { @(, $TenantFilter) } else { @(($GroupTarget ?? $Request.Query.tenantFilter), $Request.Body.tenantFilter, $Request.Query.tenantId, $Request.Body.tenantId) }
+                # Bulk deploy endpoints name tenants under selectedTenants / tenants / tenant, not only
+                # tenantFilter/tenantId. Include every key so a scoped role cannot bypass the check by
+                # putting an out-of-scope tenant under an unchecked field.
+                $Sources = if ($ExplicitTargets) {
+                    @(, $TenantFilter)
+                } else {
+                    @(
+                        ($GroupTarget ?? $Request.Query.tenantFilter),
+                        $Request.Body.tenantFilter,
+                        $Request.Query.tenantId,
+                        $Request.Body.tenantId,
+                        $Request.Body.tenant,
+                        $Request.Body.tenants,
+                        $Request.Body.selectedTenants
+                    )
+                }
                 foreach ($Named in $Sources) {
                     foreach ($Item in @($Named)) {
                         if ($null -eq $Item) { continue }
-                        # A selector without .value stays a target (unresolvable, so denied) rather than vanishing.
-                        $Id = if ($Item -is [string]) { $Item } elseif ($null -ne $Item.value) { "$($Item.value)" } else { "$Item" }
-                        if ([string]::IsNullOrWhiteSpace($Id)) { continue }
+                        # Resolve one or more tenant ids from a string, a {value}/customerId selector,
+                        # or a nested value array (some forms send selectedTenants.value = @(...)).
+                        $CandidateIds = [System.Collections.Generic.List[string]]::new()
+                        if ($Item -is [string]) {
+                            $CandidateIds.Add($Item)
+                        } elseif ($null -ne $Item.value) {
+                            foreach ($V in @($Item.value)) {
+                                if ($null -eq $V) { continue }
+                                if ($V -is [string]) {
+                                    $CandidateIds.Add($V)
+                                } elseif ($null -ne $V.value) {
+                                    $CandidateIds.Add("$($V.value)")
+                                } elseif ($null -ne $V.customerId) {
+                                    $CandidateIds.Add("$($V.customerId)")
+                                } else {
+                                    $CandidateIds.Add("$V")
+                                }
+                            }
+                        } elseif ($null -ne $Item.customerId) {
+                            $CandidateIds.Add("$($Item.customerId)")
+                        } elseif ($null -ne $Item.defaultDomainName) {
+                            $CandidateIds.Add("$($Item.defaultDomainName)")
+                        } else {
+                            # A selector without a known id field stays a target (unresolvable, so denied).
+                            $CandidateIds.Add("$Item")
+                        }
                         $IsGroup = $Item -isnot [string] -and $Item.type -eq 'Group'
-                        if ($Targets.Where({ $_.Id -eq $Id -and $_.IsGroup -eq $IsGroup }).Count -eq 0) {
-                            # Messages name a tenant by its domain and a group by the label the caller sent.
-                            $Name = if ($IsGroup) { "the tenant group '$(if ($Item.label) { $Item.label } else { $Id })'" } elseif ($Id -eq 'AllTenants') { 'all tenants' } else { $Tenants.Where({ $_.customerId -eq $Id -or $_.defaultDomainName -eq $Id }, 'First')[0].defaultDomainName ?? $Id }
-                            $Targets.Add([PSCustomObject]@{ Id = $Id; IsGroup = $IsGroup; Name = $Name; Selector = [object]::ReferenceEquals($Item, $GroupTarget) })
+                        foreach ($Id in $CandidateIds) {
+                            if ([string]::IsNullOrWhiteSpace($Id)) { continue }
+                            if ($Targets.Where({ $_.Id -eq $Id -and $_.IsGroup -eq $IsGroup }).Count -eq 0) {
+                                # Messages name a tenant by its domain and a group by the label the caller sent.
+                                $Name = if ($IsGroup) { "the tenant group '$(if ($Item.label) { $Item.label } else { $Id })'" } elseif ($Id -eq 'AllTenants') { 'all tenants' } else { $Tenants.Where({ $_.customerId -eq $Id -or $_.defaultDomainName -eq $Id }, 'First')[0].defaultDomainName ?? $Id }
+                                $Targets.Add([PSCustomObject]@{ Id = $Id; IsGroup = $IsGroup; Name = $Name; Selector = [object]::ReferenceEquals($Item, $GroupTarget) })
+                            }
                         }
                     }
                 }
