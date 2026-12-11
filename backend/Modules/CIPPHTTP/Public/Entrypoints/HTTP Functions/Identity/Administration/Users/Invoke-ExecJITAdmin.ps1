@@ -232,7 +232,7 @@ function Invoke-ExecJITAdmin {
             }
             # ExpireAction is what runs after the window; only the known enum values are recorded.
             $ExpireActionValue = [string]($Request.Body.ExpireAction.value ?? $Request.Body.ExpireAction)
-            if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndDisable')) {
+            if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndGroups')) {
                 $ExpireActionValue = 'RemoveRoles'
             }
             $ApprovalRow = @{
