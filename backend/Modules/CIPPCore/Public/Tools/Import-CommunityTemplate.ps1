@@ -22,6 +22,12 @@ function Import-CommunityTemplate {
             Write-Host "This is going to be a direct write to table, it's a CIPP template. We're writing $($Template.RowKey)"
             $Template = $Template | Select-Object * -ExcludeProperty Timestamp
 
+            # Reject privilege-policy partitions before any side-write (AppPermissions upsert, etc.).
+            # StandardsTemplateV2 remains importable as community content.
+            if ($Template.PartitionKey -in @('JITRoleTemplate', 'AppApprovalTemplate')) {
+                throw "Refusing to import PartitionKey '$($Template.PartitionKey)': policy templates cannot be written through community import."
+            }
+
             # Support both objects and json string in repo (support pretty printed json in repo)
             if (Test-Json $Template.JSON -ErrorAction SilentlyContinue) {
                 $NewJSON = $Template.JSON | ConvertFrom-Json
@@ -88,12 +94,6 @@ function Import-CommunityTemplate {
             }
             if ($Template.PartitionKey -eq 'StandardsTemplateV2') {
                 $Template | Add-Member -MemberType NoteProperty -Name ContentHash -Value (Get-CIPPTemplateContentHash -JSON $NewJSON) -Force
-            }
-            # Policy partitions are not community content. Only dedicated SuperAdmin / standards
-            # writers may create or overwrite these rows — never the generic import path.
-            $BlockedImportPartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
-            if ($Template.PartitionKey -in $BlockedImportPartitions) {
-                throw "Refusing to import PartitionKey '$($Template.PartitionKey)': policy templates cannot be written through community import."
             }
             Add-CIPPAzDataTableEntity @Table -Entity $Template -Force
 

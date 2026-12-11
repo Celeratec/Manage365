@@ -39,6 +39,28 @@ function Add-CIPPGroupMember {
         $ODataBindString = 'https://graph.microsoft.com/v1.0/directoryObjects/{0}'
         $Group = Get-CIPPGroupType -GroupId $GroupId -TenantFilter $TenantFilter -FallbackGroupType $GroupType
         $GroupName = $Group.DisplayName
+
+        # Role-assignable groups grant directory roles via membership. When the caller is capped by
+        # a JIT Role Template, refuse the add here so Edit User / Edit Group / Add User cannot
+        # bypass the ExecJITAdmin / Set-CIPPUserJITAdmin gates.
+        if ($Headers -and $GroupId) {
+            $RoleAssignable = $false
+            try {
+                $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,isAssignableToRole" -tenantid $TenantFilter
+                $RoleAssignable = [bool]$GroupMeta.isAssignableToRole
+            } catch {
+                Write-Warning "Add-CIPPGroupMember: could not read isAssignableToRole for '$GroupId': $($_.Exception.Message)"
+            }
+            if ($RoleAssignable) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                    $Message = "Blocked adding members to role-assignable group '$GroupName': caller is restricted by a JIT Role Template."
+                    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                    throw $Message
+                }
+            }
+        }
+
         $ResolvedMembers = @(Resolve-CIPPDirectoryId -Identity $Member -TenantFilter $TenantFilter)
 
         $SuccessfulMembers = [System.Collections.Generic.List[string]]::new()

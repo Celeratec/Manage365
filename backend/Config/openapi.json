@@ -31628,8 +31628,11 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "userAction": {
-                    "type": "string",
-                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator."
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize userAction to a single string. An array such as [\"\"] makes both -ne 'create' and -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass."
                   },
                   "Username": {
                     "type": "string"

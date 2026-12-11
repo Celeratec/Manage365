@@ -16,7 +16,8 @@ function Invoke-ExecRestoreBackup {
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
     # Tables that decide caller permissions or store forgeable principal blobs require superadmin.
-    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'CustomRoles', 'DevSecrets', 'ApiClients', 'ScheduledTasks', 'JITAdminRequests')
+    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'allowedUsers', 'AccessIPRanges', 'CustomRoles', 'DevSecrets', 'ApiClients', 'ScheduledTasks', 'JITAdminRequests', 'AppPermissions')
+    $RestrictedTemplatePartitions = @('JITRoleTemplate', 'StandardsTemplateV2', 'AppApprovalTemplate')
 
     # Resolve the calling user's roles, including Entra group-based roles
     $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
@@ -68,10 +69,9 @@ function Invoke-ExecRestoreBackup {
                         Write-Information "Skipping restricted table '$($_.table)' - user does not have superadmin rights"
                         return
                     }
-                    # JIT Role Template rows live in the shared templates table; non-superadmins
-                    # must not restore them and widen a template that caps their own role.
-                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $_.PartitionKey -eq 'JITRoleTemplate') {
-                        Write-Information "Skipping restricted JIT Role Template row '$($_.RowKey)' - user does not have superadmin rights"
+                    # Policy partitions in the shared templates table require superadmin.
+                    if (-not $IsSuperAdmin -and $_.table -eq 'templates' -and $_.PartitionKey -in $RestrictedTemplatePartitions) {
+                        Write-Information "Skipping restricted template partition '$($_.PartitionKey)' row '$($_.RowKey)' - user does not have superadmin rights"
                         return
                     }
                     $Table = Get-CippTable -tablename $_.table
@@ -107,8 +107,8 @@ function Invoke-ExecRestoreBackup {
                     Write-Information "Skipping restricted table '$($line.table)' - user does not have superadmin rights"
                     continue
                 }
-                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $line.PartitionKey -eq 'JITRoleTemplate') {
-                    Write-Information "Skipping restricted JIT Role Template row '$($line.RowKey)' - user does not have superadmin rights"
+                if (-not $IsSuperAdmin -and $line.table -eq 'templates' -and $line.PartitionKey -in $RestrictedTemplatePartitions) {
+                    Write-Information "Skipping restricted template partition '$($line.PartitionKey)' row '$($line.RowKey)' - user does not have superadmin rights"
                     continue
                 }
                 $Table = Get-CippTable -tablename $line.table

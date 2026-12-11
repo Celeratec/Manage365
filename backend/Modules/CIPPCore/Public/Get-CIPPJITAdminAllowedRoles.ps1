@@ -98,8 +98,10 @@ function Get-CIPPJITAdminAllowedRoles {
         }
     }
 
-    # admin/superadmin are unaffected by custom roles (CIPP convention) -> never restricted.
-    if ($CallingUser.userRoles -contains 'admin' -or $CallingUser.userRoles -contains 'superadmin') {
+    # admin/superadmin people are unaffected by custom roles (CIPP convention) -> never restricted.
+    # Do not apply that exemption to API clients: a capped operator must not mint an admin client
+    # and inherit Unrestricted from the base-role short-circuit.
+    if (-not $IsApiClient -and ($CallingUser.userRoles -contains 'admin' -or $CallingUser.userRoles -contains 'superadmin')) {
         return $Unrestricted
     }
 
