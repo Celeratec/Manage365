@@ -12,6 +12,15 @@ function Set-CIPPResetPassword {
     )
 
     try {
+        # Password reset is equivalent to credential takeover of the target account. When the
+        # HTTP caller is identified, refuse for JIT-restricted / unresolved principals.
+        if ($Headers) {
+            $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+            if (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted) {
+                throw 'Password reset is not permitted for callers restricted by a JIT Role Template.'
+            }
+        }
+
         if (-not $Password) {
             $Password = New-passwordString
         }

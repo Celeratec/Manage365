@@ -501,6 +501,7 @@ function Test-CIPPAccess {
                     $Request.Body.defaultDomainName
                     $Request.Body.tenants
                     $Request.Body.selectedTenants
+                    $Request.Query.tenantFilter
                     $Request.Query.tenant
                     $Request.Query.tenantId
                 ).Where({ $null -ne $_ }, 'First').Count -gt 0

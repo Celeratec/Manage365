@@ -15,12 +15,10 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    # Non-superadmins may only restore an explicit allow-list of operational tables. Config,
-    # Tenants, TenantProperties and auth/policy tables stay superadmin-only (default-deny).
+    # Non-superadmins may only restore inert reference data. Anything that later executes
+    # (custom scripts, webhook/alert actions, standards) or decides access stays superadmin-only.
     $AllowedTablesForNonSuperAdmin = @(
         'CippReplacemap'
-        'CustomPowershellScripts'
-        'CustomData'
         'CommunityRepos'
         'Domains'
         'GraphPresets'
@@ -28,8 +26,6 @@ function Invoke-ExecRestoreBackup {
         'GDAPRoleTemplates'
         'ExcludedLicenses'
         'templates'
-        'standards'
-        'WebhookRules'
     )
     # Only these templates partitions may be restored by non-superadmins; policy partitions
     # (JIT/PIM/standards/app-approval/Intune) have dedicated writers.
