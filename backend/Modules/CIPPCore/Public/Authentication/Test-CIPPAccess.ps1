@@ -383,18 +383,125 @@ function Test-CIPPAccess {
                 $Targets = [System.Collections.Generic.List[object]]::new()
                 $ExplicitTargets = $PSBoundParameters.ContainsKey('TenantFilter')
                 $GroupTarget = if ($TenantGroup -and -not $ExplicitTargets) { [PSCustomObject]@{ type = 'Group'; value = $TenantGroup; label = (Get-TenantGroups -GroupId $TenantGroup).Name } }
-                $Sources = if ($ExplicitTargets) { @(, $TenantFilter) } else { @(($GroupTarget ?? $Request.Query.tenantFilter), $Request.Body.tenantFilter, $Request.Query.tenantId, $Request.Body.tenantId) }
+                # Resolve Body/Query tenant keys case-insensitively so TenantFilter / tenantfilter both
+                # count. A body that names the same tenant key twice under different casing is
+                # ambiguous (the scope check and the handler could read different values), so it is
+                # refused. Multi-post (array) bodies contribute the tenant keys of every element.
+                # 'assignments' is deliberately absent: Intune and PIM bodies use it for group/policy
+                # assignment objects, and no endpoint reads tenants from it.
+                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants', 'assignedtenants')
+                $CollectTenantKeys = {
+                    param($Source, [hashtable]$Into, [string]$Where)
+                    $Elements = if ($Source -is [System.Collections.IEnumerable] -and $Source -isnot [string] -and $Source -isnot [System.Collections.IDictionary]) { @($Source) } else { @(, $Source) }
+                    foreach ($Element in $Elements) {
+                        if ($null -eq $Element -or $Element -is [string]) { continue }
+                        # Hashtables do not surface entries via PSObject.Properties — iterate Keys instead.
+                        $Pairs = if ($Element -is [System.Collections.IDictionary]) {
+                            foreach ($Key in @($Element.Keys)) { [PSCustomObject]@{ Name = "$Key"; Value = $Element[$Key] } }
+                        } else {
+                            foreach ($Prop in @($Element.PSObject.Properties)) { [PSCustomObject]@{ Name = $Prop.Name; Value = $Prop.Value } }
+                        }
+                        $Seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                        foreach ($Pair in @($Pairs)) {
+                            $Lower = $Pair.Name.ToLowerInvariant()
+                            if ($TenantKeyNames -notcontains $Lower) { continue }
+                            if (-not $Seen.Add($Pair.Name)) {
+                                throw "Access denied: the request $Where names '$($Pair.Name)' more than once. Send each tenant field once."
+                            }
+                            if ($null -eq $Pair.Value) { continue }
+                            if (-not $Into.ContainsKey($Lower)) { $Into[$Lower] = [System.Collections.Generic.List[object]]::new() }
+                            foreach ($V in @($Pair.Value)) { $Into[$Lower].Add($V) }
+                        }
+                    }
+                }
+                # The deserializer may already have collapsed duplicate keys, so check the raw JSON too.
+                if ($Request.RawBody -is [string] -and -not [string]::IsNullOrWhiteSpace($Request.RawBody)) {
+                    $RawDoc = $null
+                    try { $RawDoc = [System.Text.Json.JsonDocument]::Parse($Request.RawBody) } catch { $RawDoc = $null }
+                    if ($RawDoc) {
+                        try {
+                            $RawRoots = if ($RawDoc.RootElement.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) { @($RawDoc.RootElement.EnumerateArray()) } else { @($RawDoc.RootElement) }
+                            foreach ($RawRoot in $RawRoots) {
+                                if ($RawRoot.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { continue }
+                                $RawSeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                                foreach ($RawProp in @($RawRoot.EnumerateObject())) {
+                                    if ($TenantKeyNames -contains $RawProp.Name.ToLowerInvariant() -and -not $RawSeen.Add($RawProp.Name)) {
+                                        throw "Access denied: the request body names '$($RawProp.Name)' more than once. Send each tenant field once."
+                                    }
+                                }
+                            }
+                        } finally {
+                            $RawDoc.Dispose()
+                        }
+                    }
+                }
+                $BodyPropsEarly = @{}
+                if ($Request.Body) { & $CollectTenantKeys $Request.Body $BodyPropsEarly 'body' }
+                $QueryPropsEarly = @{}
+                if ($Request.Query) { & $CollectTenantKeys $Request.Query $QueryPropsEarly 'query' }
+                # Bulk deploy endpoints name tenants under selectedTenants / tenants / tenant, not only
+                # tenantFilter/tenantId. Include every key so a scoped role cannot bypass the check by
+                # putting an out-of-scope tenant under an unchecked field.
+                $Sources = if ($ExplicitTargets) {
+                    @(, $TenantFilter)
+                } else {
+                    @(
+                        ($GroupTarget ?? $QueryPropsEarly['tenantfilter']),
+                        $BodyPropsEarly['tenantfilter'],
+                        $QueryPropsEarly['tenantid'],
+                        $QueryPropsEarly['tenant'],
+                        $BodyPropsEarly['tenantid'],
+                        $BodyPropsEarly['tenant'],
+                        $BodyPropsEarly['customerid'],
+                        $BodyPropsEarly['defaultdomainname'],
+                        $BodyPropsEarly['tenants'],
+                        $BodyPropsEarly['selectedtenants'],
+                        $BodyPropsEarly['assignedtenants']
+                    )
+                }
                 foreach ($Named in $Sources) {
                     foreach ($Item in @($Named)) {
                         if ($null -eq $Item) { continue }
-                        # A selector without .value stays a target (unresolvable, so denied) rather than vanishing.
-                        $Id = if ($Item -is [string]) { $Item } elseif ($null -ne $Item.value) { "$($Item.value)" } else { "$Item" }
-                        if ([string]::IsNullOrWhiteSpace($Id)) { continue }
+                        # Resolve every tenant id the selector carries. Bulk deploy handlers may
+                        # authorize on customerId while acting on defaultDomainName of the same
+                        # entry — both must be in the caller's scope.
+                        $CandidateIds = [System.Collections.Generic.List[string]]::new()
+                        if ($Item -is [string]) {
+                            $CandidateIds.Add($Item)
+                        } else {
+                            if ($null -ne $Item.value) {
+                                foreach ($V in @($Item.value)) {
+                                    if ($null -eq $V) { continue }
+                                    if ($V -is [string]) {
+                                        $CandidateIds.Add($V)
+                                    } elseif ($null -ne $V.value) {
+                                        $CandidateIds.Add("$($V.value)")
+                                    } elseif ($null -ne $V.customerId) {
+                                        $CandidateIds.Add("$($V.customerId)")
+                                    } else {
+                                        $CandidateIds.Add("$V")
+                                    }
+                                }
+                            }
+                            if ($null -ne $Item.customerId -and "$($Item.customerId)" -ne '') {
+                                $CandidateIds.Add("$($Item.customerId)")
+                            }
+                            if ($null -ne $Item.defaultDomainName -and "$($Item.defaultDomainName)" -ne '') {
+                                $CandidateIds.Add("$($Item.defaultDomainName)")
+                            }
+                            if ($CandidateIds.Count -eq 0) {
+                                # A selector without a known id field stays a target (unresolvable, so denied).
+                                $CandidateIds.Add("$Item")
+                            }
+                        }
                         $IsGroup = $Item -isnot [string] -and $Item.type -eq 'Group'
-                        if ($Targets.Where({ $_.Id -eq $Id -and $_.IsGroup -eq $IsGroup }).Count -eq 0) {
-                            # Messages name a tenant by its domain and a group by the label the caller sent.
-                            $Name = if ($IsGroup) { "the tenant group '$(if ($Item.label) { $Item.label } else { $Id })'" } elseif ($Id -eq 'AllTenants') { 'all tenants' } else { $Tenants.Where({ $_.customerId -eq $Id -or $_.defaultDomainName -eq $Id }, 'First')[0].defaultDomainName ?? $Id }
-                            $Targets.Add([PSCustomObject]@{ Id = $Id; IsGroup = $IsGroup; Name = $Name; Selector = [object]::ReferenceEquals($Item, $GroupTarget) })
+                        foreach ($Id in $CandidateIds) {
+                            if ([string]::IsNullOrWhiteSpace($Id)) { continue }
+                            if ($Targets.Where({ $_.Id -eq $Id -and $_.IsGroup -eq $IsGroup }).Count -eq 0) {
+                                # Messages name a tenant by its domain and a group by the label the caller sent.
+                                $Name = if ($IsGroup) { "the tenant group '$(if ($Item.label) { $Item.label } else { $Id })'" } elseif ($Id -eq 'AllTenants') { 'all tenants' } else { $Tenants.Where({ $_.customerId -eq $Id -or $_.defaultDomainName -eq $Id }, 'First')[0].defaultDomainName ?? $Id }
+                                $Targets.Add([PSCustomObject]@{ Id = $Id; IsGroup = $IsGroup; Name = $Name; Selector = [object]::ReferenceEquals($Item, $GroupTarget) })
+                            }
                         }
                     }
                 }
@@ -437,10 +544,53 @@ function Test-CIPPAccess {
                         break
                     }
                 }
+
+                # AnyTenant with no named tenant: empty filter is in-scope for every role by design
+                # for non-tenant endpoints. For AnyTenant, a tenant-scoped-only caller must not get
+                # a free pass — require at least one granting role that includes AllTenants.
+                # Skip when -TenantFilter was passed explicitly (Assert-CippTenantAccess with an
+                # empty list is vacuous — zero tenants to authorise).
+                # Partner-scope endpoints act on the tenant behind a GDAP relationship, invite or
+                # onboarding id rather than a tenant key, so naming an in-scope tenant authorises
+                # nothing they act on: they always need an AllTenants grant.
+                $PartnerScopeEndpoints = @(
+                    'ExecOnboardTenant', 'ExecAddTenant', 'AddTenant',
+                    'ExecGDAPInvite', 'ExecGDAPInviteApproved', 'ExecGDAPAccessAssignment', 'ExecGDAPRemoveGArole',
+                    'ExecGDAPRepairRoleMappings', 'ExecGDAPRoleTemplate', 'ExecAddGDAPRole', 'ExecDeleteGDAPRoleMapping',
+                    'ExecDeleteGDAPRelationship', 'ExecAutoExtendGDAP'
+                )
+                $RequiresAllTenantsGrant = $Request.Params.CIPPEndpoint -in $PartnerScopeEndpoints
+                if ($TenantAllowed -and $Functionality -match 'AnyTenant' -and -not $ExplicitTargets -and
+                    ($RequiresAllTenantsGrant -or ($Targets.Count -eq 1 -and [string]::IsNullOrWhiteSpace($Targets[0].Id)))) {
+                    $HasAllTenantsGrant = $GrantingRoles.Where({
+                            ($_.BlockedTenants | Measure-Object).Count -eq 0 -and $_.AllowedTenants -contains 'AllTenants'
+                        }, 'First').Count -gt 0
+                    if (-not $HasAllTenantsGrant) {
+                        $TenantAllowed = $false
+                        $DeniedTarget = [PSCustomObject]@{ Id = 'AllTenants'; IsGroup = $false; Name = 'all tenants'; Selector = $false }
+                    }
+                }
                 $swPermissionEval.Stop()
                 $AccessTimings['EvaluatePermissions'] = $swPermissionEval.Elapsed.TotalMilliseconds
 
-                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget)) {
+                # AnyTenant still scopes when the request names a tenant under body keys or
+                # Query.tenantFilter / Query.tenant / Query.tenantId (Custom tests, bulk deploy,
+                # ListExternalTenantInfo). Case-insensitive keys already collected above.
+                $ForceScopeKeyNames = @(
+                    'tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname',
+                    'tenants', 'selectedtenants', 'assignedtenants'
+                )
+                $NamedTenantsForceScope = $false
+                foreach ($KeyName in $ForceScopeKeyNames) {
+                    if (($BodyPropsEarly.ContainsKey($KeyName) -and $null -ne $BodyPropsEarly[$KeyName]) -or
+                        ($QueryPropsEarly.ContainsKey($KeyName) -and $null -ne $QueryPropsEarly[$KeyName])) {
+                        $NamedTenantsForceScope = $true
+                        break
+                    }
+                }
+                # AnyTenant still scopes when a tenant is named, or when the unscoped AnyTenant
+                # check above denied a tenant-scoped-only caller (DeniedTarget = AllTenants).
+                if (!$TenantAllowed -and ($Functionality -notmatch 'AnyTenant' -or $ExplicitTargets -or $GroupTarget -or $NamedTenantsForceScope -or ($DeniedTarget -and $DeniedTarget.Id -eq 'AllTenants'))) {
                     # Say why, naming only the tenant the caller asked for and roles they hold. A tenant that
                     # does not exist reads the same as one outside every role, so this cannot list tenants.
                     $Name = $DeniedTarget.Name

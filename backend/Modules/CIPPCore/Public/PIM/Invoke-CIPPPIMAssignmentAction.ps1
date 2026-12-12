@@ -99,6 +99,30 @@ function Invoke-CIPPPIMAssignmentAction {
     if ([string]::IsNullOrWhiteSpace($DirectoryScopeId)) { $DirectoryScopeId = '/' }
     if ([string]::IsNullOrWhiteSpace($Justification)) { $Justification = 'Changed via CIPP' }
 
+    # Enforce the JIT Role Template and Identity.Role.ReadWrite at the write path so scheduled tasks
+    # cannot bypass the HTTP-endpoint gates. Grants always need caller identity; Remove is checked
+    # whenever a caller is identified (scheduled tasks always carry the creator's headers).
+    $IsGrant = $Action -in @('ConvertToEligible', 'GrantEligible', 'GrantActive', 'Extend', 'Renew')
+    if ($IsGrant -and -not $Headers) {
+        throw 'Caller identity headers are required for PIM role grant or elevate actions.'
+    }
+    if ($Headers) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            throw 'The roles of the calling principal could not be determined, so this PIM assignment cannot be authorized.'
+        }
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            throw 'You do not hold Identity.Role.ReadWrite, so this PIM assignment cannot be authorized.'
+        }
+        if ($AllowedRoles.Restricted -and $AllowedRoles.AllowedRoleIds -notcontains $RoleDefinitionId) {
+            $Verb = if ($IsGrant) { 'assign' } else { 'remove' }
+            throw "You are not permitted to $Verb role '$RoleDefinitionId'."
+        }
+        if ($IsGrant -and (Get-CIPPJITAdminApprovalRequirement -Roles @($RoleDefinitionId) -TenantFilter $TenantFilter)) {
+            throw 'This role assignment requires approval. Raise a JIT Admin request so it can be approved.'
+        }
+    }
+
     $PIMCapable = [bool](Test-CIPPStandardLicense -StandardName 'PIMRoleAssignment' -TenantFilter $TenantFilter -Preset EntraP2 -SkipLog)
     if (-not $PIMCapable) {
         throw [System.ArgumentException]::new("Tenant $TenantFilter is not licensed for Entra ID P2 / Privileged Identity Management, so PIM assignment changes are not available. Assignments can still be removed from the PIM page.")

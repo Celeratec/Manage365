@@ -39,6 +39,32 @@ function Add-CIPPGroupMember {
         $ODataBindString = 'https://graph.microsoft.com/v1.0/directoryObjects/{0}'
         $Group = Get-CIPPGroupType -GroupId $GroupId -TenantFilter $TenantFilter -FallbackGroupType $GroupType
         $GroupName = $Group.DisplayName
+
+        # Privileged groups (role-assignable or AccessRoleGroups) grant elevated access via
+        # membership. Refuse the add for template-restricted callers, and fail closed when identity
+        # headers are missing (scheduled tasks).
+        if ($GroupId -and (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupId -TenantFilter $TenantFilter)) {
+            $ParsedGroupId = [guid]::Empty
+            if ([guid]::TryParse([string]$GroupId, [ref]$ParsedGroupId)) {
+                $GroupId = $ParsedGroupId.ToString('D')
+            }
+            $MustRefuse = $true
+            if ($Headers) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+            }
+            if ($MustRefuse) {
+                $Message = "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+            if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation) {
+                $Message = "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+
         $ResolvedMembers = @(Resolve-CIPPDirectoryId -Identity $Member -TenantFilter $TenantFilter)
 
         $SuccessfulMembers = [System.Collections.Generic.List[string]]::new()

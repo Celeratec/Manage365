@@ -29,6 +29,24 @@ function Invoke-ExecRemoveAdminRole {
         }
     }
 
+    # Role and user ids are pasted into Graph paths — reject anything that is not a GUID.
+    $ParsedRoleTemplateId = [guid]::Empty
+    $ParsedRoleId = [guid]::Empty
+    if (-not [string]::IsNullOrWhiteSpace($RoleTemplateId) -and -not [guid]::TryParse([string]$RoleTemplateId, [ref]$ParsedRoleTemplateId)) {
+        return [HttpResponseContext]@{
+            StatusCode = [HttpStatusCode]::BadRequest
+            Body       = @{ 'Results' = @('RoleTemplateId must be a GUID.') }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($RoleId) -and -not [guid]::TryParse([string]$RoleId, [ref]$ParsedRoleId)) {
+        return [HttpResponseContext]@{
+            StatusCode = [HttpStatusCode]::BadRequest
+            Body       = @{ 'Results' = @('RoleId must be a GUID.') }
+        }
+    }
+    if ($ParsedRoleTemplateId -ne [guid]::Empty) { $RoleTemplateId = $ParsedRoleTemplateId.ToString('D') }
+    if ($ParsedRoleId -ne [guid]::Empty) { $RoleId = $ParsedRoleId.ToString('D') }
+
     $Results = [System.Collections.Generic.List[string]]::new()
     $Failures = 0
 
@@ -44,6 +62,15 @@ function Invoke-ExecRemoveAdminRole {
             Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Result -Sev 'Error'
             continue
         }
+        $ParsedUserId = [guid]::Empty
+        if (-not [guid]::TryParse([string]$UserId, [ref]$ParsedUserId)) {
+            $Failures++
+            $Result = "Skipped a $RoleName role removal request because UserId must be a GUID."
+            $Results.Add($Result)
+            Write-LogMessage -Headers $Headers -API $APIName -tenant $TenantFilter -message $Result -Sev 'Error'
+            continue
+        }
+        $UserId = $ParsedUserId.ToString('D')
 
         try {
             # The unified-RBAC roles page sends the role templateId (a roleDefinition id is not a

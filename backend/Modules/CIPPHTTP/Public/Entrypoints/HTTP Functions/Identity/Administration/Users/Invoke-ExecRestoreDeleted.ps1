@@ -17,6 +17,14 @@ function Invoke-ExecRestoreDeleted {
     $RequestID = $Request.Query.ID ?? $Request.Body.ID
     $UserPrincipalName = $Request.Body.userPrincipalName
     $DisplayName = $Request.Body.displayName
+    $ParsedDeletedId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$RequestID, [ref]$ParsedDeletedId)) {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{'Results' = 'ID must be a GUID.' }
+            })
+    }
+    $RequestID = $ParsedDeletedId.ToString('D')
 
     try {
         $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/directory/deletedItems/$($RequestID)/restore" -tenantid $TenantFilter -type POST -body '{}' -Verbose

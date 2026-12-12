@@ -98,8 +98,30 @@ function Set-CIPPUser {
                 $BodyToShip | Add-Member -NotePropertyName $Prop -NotePropertyValue $null -Force
             }
         }
+        # defaultAttributes/customData may only add profile fields or tenant extension attributes.
+        # Anything else (passwordProfile, accountEnabled, identities, onPremisesImmutableId,
+        # key/password credentials, ...) is dropped before the PATCH.
+        $MergeableProfileProps = @(
+            'givenName', 'surname', 'displayName', 'department', 'jobTitle', 'mobilePhone',
+            'streetAddress', 'city', 'state', 'postalCode', 'country', 'companyName', 'usageLocation',
+            'mailNickname', 'otherMails', 'businessPhones',
+            # Preferences > "Added Attributes when creating a new user" (defaultAttributes)
+            'consentProvidedForMinor', 'employeeId', 'employeeHireDate', 'employeeLeaveDateTime',
+            'employeeType', 'faxNumber', 'legalAgeGroupClassification', 'officeLocation', 'showInAddressList'
+        )
+        $IsMergeableProfileProp = {
+            param([string]$Name)
+            if ($Name -in $MergeableProfileProps) { return $true }
+            # Directory extensions (extension_<appId>_<name>) and schema extensions (<prefix>_<name>[.<prop>]);
+            # CIPP's own JIT schema extension is never writable from here.
+            (($Name -match '^extension_[0-9a-fA-F]{32}_\w+$') -or ($Name -match '^[A-Za-z0-9]+_[A-Za-z0-9]+(\.[A-Za-z0-9]+)?$')) -and $Name -notmatch 'cippUser'
+        }
         if ($UserObj.defaultAttributes) {
             $UserObj.defaultAttributes | Get-Member -MemberType NoteProperty | ForEach-Object {
+                if (-not (& $IsMergeableProfileProp $_.Name)) {
+                    Write-Warning "Edit user: ignoring non-allowlisted defaultAttributes property '$($_.Name)'"
+                    return
+                }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.defaultAttributes.$($_.Name).value)) {
                     Write-Host "Editing user and adding $($_.Name) with value $($UserObj.defaultAttributes.$($_.Name).value)"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.defaultAttributes.$($_.Name).value -Force
@@ -108,17 +130,32 @@ function Set-CIPPUser {
         }
         if ($UserObj.customData) {
             $UserObj.customData | Get-Member -MemberType NoteProperty | ForEach-Object {
+                if (-not (& $IsMergeableProfileProp $_.Name)) {
+                    Write-Warning "Edit user: ignoring non-allowlisted customData property '$($_.Name)'"
+                    return
+                }
                 if (-not [string]::IsNullOrWhiteSpace($UserObj.customData.$($_.Name))) {
                     Write-Host "Editing user and adding custom data $($_.Name) with value $($UserObj.customData.$($_.Name))"
                     $BodyToShip | Add-Member -NotePropertyName $_.Name -NotePropertyValue $UserObj.customData.$($_.Name) -Force
                 }
             }
         }
+        # Strip any credential fields that slipped onto BodyToShip before the profile PATCH.
+        foreach ($Blocked in @('password', 'passwordPolicies')) {
+            if ($BodyToShip.PSObject.Properties.Name -contains $Blocked) {
+                $BodyToShip.PSObject.Properties.Remove($Blocked)
+            }
+        }
+        if ($BodyToShip.passwordProfile -and $BodyToShip.passwordProfile.password) {
+            Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
+            $BodyToShip.passwordProfile.Remove('password')
+        }
         $bodyToShip = ConvertTo-Json -Depth 10 -InputObject $BodyToship -Compress
         $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $BodyToship -verbose
         $Results.Add( 'Success. The user has been edited.' )
         Write-LogMessage -API $APIName -tenant ($UserObj.tenantFilter) -headers $Headers -message "Edited user $($UserObj.DisplayName) with id $($UserObj.id)" -Sev Info
         if ($UserObj.password) {
+            Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset'
             $passwordProfile = [pscustomobject]@{'passwordProfile' = @{ 'password' = $UserObj.password; 'forceChangePasswordNextSignIn' = [boolean]$UserObj.MustChangePass } } | ConvertTo-Json
             $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type PATCH -body $PasswordProfile -Verbose
             $Results.Add("Success. The password has been set to $($UserObj.password)")
@@ -193,9 +230,13 @@ function Set-CIPPUser {
         if ($Aliases) {
             Write-Host ($Aliases | ConvertTo-Json)
             foreach ($Alias in $Aliases) {
-                $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body "{`"mail`": `"$Alias`"}" -Verbose
+                # Build JSON via ConvertTo-Json so caller text cannot inject extra Graph properties
+                # (e.g. passwordProfile) past the credential gate.
+                $AliasBody = @{ mail = [string]$Alias } | ConvertTo-Json -Compress
+                $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body $AliasBody -Verbose
             }
-            $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body "{`"mail`": `"$UserPrincipalName`"}" -Verbose
+            $PrimaryMailBody = @{ mail = [string]$UserPrincipalName } | ConvertTo-Json -Compress
+            $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/users/$($UserObj.id)" -tenantid $UserObj.tenantFilter -type 'patch' -body $PrimaryMailBody -Verbose
             Write-LogMessage -API $APIName -tenant ($UserObj.tenantFilter) -headers $Headers -message "Added Aliases to $($UserObj.DisplayName)" -Sev Info
             $Results.Add( 'Success. Added aliases to user.')
         }
@@ -261,6 +302,28 @@ function Set-CIPPUser {
             Write-Host "About to add $($UserObj.userPrincipalName) to $GroupName. Group ID is: $GroupID and type is: $GroupType"
 
             try {
+                if ("$GroupID" -match '[/?#\\]|(\.\.)') {
+                    throw "Blocked adding members to group '$GroupName': group id contains illegal path characters."
+                }
+                $ParsedGroupId = [guid]::Empty
+                if ([guid]::TryParse([string]$GroupID, [ref]$ParsedGroupId)) {
+                    $GroupID = $ParsedGroupId.ToString('D')
+                }
+                # Privileged groups (role-assignable or AccessRoleGroups) — same gate as Add-CIPPGroupMember.
+                if (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupID -TenantFilter $UserObj.tenantFilter) {
+                    $MustRefuse = $true
+                    if ($Headers) {
+                        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                        $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+                    }
+                    if ($MustRefuse) {
+                        throw "Blocked adding members to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                    }
+                    if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $UserObj.tenantFilter -GroupOrTapElevation) {
+                        throw "Blocked adding members to privileged group '$GroupName': this membership change requires an approved JIT Admin request."
+                    }
+                }
+
                 if (& $UseExchangeForGroup $_.addedFields $ResolvedGroupTypes[$GroupID]) {
                     Write-Host 'Adding to group via Add-DistributionGroupMember'
                     $Params = @{ Identity = $GroupID; Member = $UserObj.id; BypassSecurityGroupManagerCheck = $true }
@@ -291,6 +354,14 @@ function Set-CIPPUser {
             $GroupType = $ResolvedGroupTypes[$GroupID] ?? $_.addedFields.groupType
             $GroupName = $_.label
             Write-Host "About to remove $($UserObj.userPrincipalName) from $GroupName. Group ID is: $GroupID and type is: $GroupType"
+            if ("$GroupID" -match '[/?#\\]|(\.\.)') {
+                $Results.Add("Error - Invalid group id for '$GroupName': contains illegal path characters")
+                return
+            }
+            $ParsedRemoveGroupId = [guid]::Empty
+            if ([guid]::TryParse([string]$GroupID, [ref]$ParsedRemoveGroupId)) {
+                $GroupID = $ParsedRemoveGroupId.ToString('D')
+            }
 
             try {
                 if (& $UseExchangeForGroup $_.addedFields $ResolvedGroupTypes[$GroupID]) {
@@ -299,7 +370,14 @@ function Set-CIPPUser {
                     $null = New-ExoRequest -tenantid $UserObj.tenantFilter -cmdlet 'Remove-DistributionGroupMember' -cmdParams $params -UseSystemMailbox $true
                 } else {
                     Write-Host 'Removing From group via Graph'
-                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/$($UserObj.id)/`$ref" -tenantid $UserObj.tenantFilter -type DELETE
+                    $ParsedRemoveUserId = [guid]::Empty
+                    if (-not [guid]::TryParse([string]$UserObj.id, [ref]$ParsedRemoveUserId)) {
+                        throw 'User id must be a valid GUID to remove group membership via Graph.'
+                    }
+                    if ($ParsedRemoveGroupId -eq [guid]::Empty) {
+                        throw 'Group id must be a valid GUID to remove group membership via Graph.'
+                    }
+                    $null = New-GraphPostRequest -uri "https://graph.microsoft.com/beta/groups/$GroupID/members/$($ParsedRemoveUserId.ToString('D'))/`$ref" -tenantid $UserObj.tenantFilter -type DELETE
                 }
                 Write-LogMessage -headers $Headers -API $APIName -tenant $UserObj.tenantFilter -message "Removed $($UserObj.DisplayName) from $GroupName group" -Sev Info
                 $Results.Add("Success. $($UserObj.DisplayName) has been removed from $GroupName")

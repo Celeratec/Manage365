@@ -35,6 +35,9 @@ BeforeAll {
     function Set-CIPPGroupLicense { param($GroupId, $TenantFilter, $AddLicenses, $RemoveLicenses, $Headers, $APIName) }
     function Resolve-CIPPDirectoryId { param($Identity, $TenantFilter) }
     function Start-Sleep { param($Seconds) }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
 
     # Real helper, not a stub: matching Exchange bulk results back to operations is exactly what
     # the reporting assertions below are checking.
@@ -108,6 +111,11 @@ Describe 'Invoke-EditGroup - membership' {
     BeforeEach {
         Mock -CommandName Write-LogMessage -MockWith { }
         Mock -CommandName Start-Sleep -MockWith { }
+        Mock -CommandName Test-CIPPGroupMembershipElevationTarget -MockWith { $false }
+        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
+            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true }
+        }
+        Mock -CommandName Get-CIPPJITAdminApprovalRequirement -MockWith { $null }
         Mock -CommandName New-GraphGetRequest -MockWith {
             param($uri, $tenantid, $AsApp)
             if ($uri -like '*/groups/*' -and $uri -notlike '*/members/*') {

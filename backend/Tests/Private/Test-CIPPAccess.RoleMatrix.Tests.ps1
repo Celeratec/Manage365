@@ -332,8 +332,8 @@ Describe 'Test-CIPPAccess with combined roles' {
     }
 
     Context 'tenants an AnyTenant endpoint checks itself' {
-        It 'the dispatcher lets an AnyTenant endpoint through whatever tenant it names' {
-            Get-AccessDecision -Roles @('w-t1') -Op 'AnyWrite' -Filter 'tenant-2' | Should -Be 'allow'
+        It 'the dispatcher scopes an AnyTenant endpoint when Query.tenantFilter names a tenant' {
+            Get-AccessDecision -Roles @('w-t1') -Op 'AnyWrite' -Filter 'tenant-2' | Should -Be 'deny'
         }
         It '<Roles> on <Targets> is <Expect>' -ForEach @(
             @{ Roles = @('w-t1'); Targets = @('t1.example.com'); Expect = 'allow' }

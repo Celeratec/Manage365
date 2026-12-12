@@ -9,10 +9,12 @@ BeforeAll {
     function Get-CIPPAzDataTableEntity { param($TableName, $Filter) }
     function Write-LogMessage { param($headers, $API, $tenant, $message, $Sev, $LogData) }
     function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Restricted = $false } }
-    function Add-CIPPScheduledTask { param($Task, $hidden, [switch]$RunNow) }
+    function Add-CIPPScheduledTask { param($Task, $hidden, [switch]$RunNow, $Headers) }
+    function Get-CIPPPrivilegedRoleTemplateIds { param([switch]$WithNames) [pscustomobject]@{ Id = '62e90394-69f5-4237-9190-012177145e10'; DisplayName = 'Global Administrator' } }
+    function New-GraphGetRequest { param($uri, $tenantid) }
     function Set-CIPPUserJITAdmin { param($TenantFilter, $User, $Roles, $Groups, $Action, $Expiration, $StartDate, $Reason, $Headers, $APIName) }
     function Set-CIPPUserJITAdminProperties { param($TenantFilter, $UserId, $Expiration, $StartDate, $Reason, $CreatedBy) }
-    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter) }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) }
     function Add-CIPPAzDataTableEntity { param($TableName, $Entity, [switch]$Force) }
     function Update-AzDataTableEntity { param($TableName, $Entity) }
     function Send-CIPPJITAdminApprovalNotification { param($ApprovalRequest, $Status, $Note, $Results) }

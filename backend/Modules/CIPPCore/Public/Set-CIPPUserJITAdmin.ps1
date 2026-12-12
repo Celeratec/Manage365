@@ -53,19 +53,158 @@ function Set-CIPPUserJITAdmin {
         [string]$ApprovalRequestId
     )
 
-    if ($Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups') -and (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter)) {
-        $ApprovalTable = Get-CIPPTable -TableName 'JITAdminRequests'
-        $ParsedId = [guid]::Empty
-        $Approval = if ([guid]::TryParse($ApprovalRequestId, [ref]$ParsedId)) {
-            Get-CIPPAzDataTableEntity @ApprovalTable -Filter "PartitionKey eq 'JITAdminRequest' and RowKey eq '$ParsedId'"
-        }
-        $Covered = $Approval.State -eq 'Completed' -and $Approval.Tenant -eq $TenantFilter -and $Approval.TargetUser -eq $User.UserPrincipalName -and
-            @($Roles).Where({ $_ -and $_ -notin @($Approval.RoleIds | ConvertFrom-Json) }).Count -eq 0 -and
-            @($Groups).Where({ $_ -and $_ -notin @($Approval.GroupIds | ConvertFrom-Json) }).Count -eq 0
-        if (-not $Covered) {
-            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): no approved JIT Admin request covers it"
+    # Grants and destructive expiry (delete/disable) run with app-only Graph credentials, usually from
+    # a scheduled task, so both re-authorise the caller here instead of trusting the scheduling-time gate.
+    $IsGrantAction = $Action -in @('AddRoles', 'AddGroups', 'AddRolesAndGroups')
+    $IsDestructiveAction = $Action -in @('DeleteUser', 'DisableUser')
+    if ($IsGrantAction -or $IsDestructiveAction) {
+        $Operation = if ($IsGrantAction) { 'elevation' } else { $Action }
+        if (-not $Headers) {
+            $Message = "Blocked JIT Admin $Operation of $($User.UserPrincipalName): caller identity headers are required for role or group grants and account delete/disable"
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
             throw $Message
+        }
+
+        # In a scheduled task the Headers are replayed from the task parameters, which the task
+        # author controls. Only trust them when they match the principal stamped on the task from
+        # the live request that created it.
+        $ScheduledTaskId = if ($script:CippScheduledTaskIdStorage) { $script:CippScheduledTaskIdStorage.Value } else { $null }
+        if (-not [string]::IsNullOrWhiteSpace($ScheduledTaskId)) {
+            $ScheduledTask = $null
+            try {
+                $TaskTable = Get-CIPPTable -tablename 'ScheduledTasks'
+                $SafeTaskId = ConvertTo-CIPPODataFilterValue -Value $ScheduledTaskId -Type String
+                $ScheduledTask = Get-CIPPAzDataTableEntity @TaskTable -Filter "PartitionKey eq 'ScheduledTask' and RowKey eq '$SafeTaskId'" | Select-Object -First 1
+            } catch {
+                $ScheduledTask = $null
+            }
+            $HeaderPrincipalHash = Get-CIPPHeaderPrincipalHash -Headers $Headers
+            if ([string]::IsNullOrWhiteSpace($ScheduledTask.CreatingPrincipalHash) -or -not $HeaderPrincipalHash -or $ScheduledTask.CreatingPrincipalHash -ne $HeaderPrincipalHash) {
+                $Message = "Blocked JIT Admin $Operation of $($User.UserPrincipalName): scheduled task $ScheduledTaskId has no verified creating principal matching its caller headers"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+    }
+
+    if ($IsDestructiveAction) {
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        # The delete/disable below pastes the UPN into the Graph path unencoded; a path or fragment
+        # character would make it act on a different object than the one authorised here.
+        $Refusal = if ("$($User.UserPrincipalName)" -match '[/?#\\]|(\.\.)' -or [string]::IsNullOrWhiteSpace($User.UserPrincipalName)) {
+            'target user must be an object id or a plain user principal name'
+        } elseif ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            'calling principal roles could not be determined'
+        } elseif ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            'caller does not hold Identity.Role.ReadWrite'
+        }
+        if (-not $Refusal -and $AllowedRoles.Restricted) {
+            # A capped operator may only delete/disable an account that holds no directory role
+            # outside their JIT Role Template (e.g. the JIT account they created), never a wider admin.
+            # PIM-eligible and PIM-active assignments count as held: an eligible Global Administrator
+            # has no directoryRole membership until activation.
+            try {
+                $EncodedTarget = [System.Uri]::EscapeDataString([string]$User.UserPrincipalName)
+                $HeldRoles = @(New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$EncodedTarget/transitiveMemberOf/microsoft.graph.directoryRole?`$select=roleTemplateId" -tenantid $TenantFilter -ErrorAction Stop)
+                $TargetObjectId = [guid]::Empty
+                if (-not [guid]::TryParse([string](New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/users/$EncodedTarget`?`$select=id" -tenantid $TenantFilter -ErrorAction Stop).id, [ref]$TargetObjectId)) {
+                    throw 'target object id could not be resolved'
+                }
+                $PimRoleIds = foreach ($PimCollection in @('roleAssignmentScheduleInstances', 'roleEligibilityScheduleInstances')) {
+                    try {
+                        (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/roleManagement/directory/$PimCollection`?`$filter=principalId eq '$($TargetObjectId.ToString('D'))'&`$select=roleDefinitionId" -tenantid $TenantFilter -AsApp $true -ErrorAction Stop).roleDefinitionId
+                    } catch {
+                        # Without an Entra ID P2 / Governance licence there are no PIM schedules to activate.
+                        if ($_.Exception.Message -notmatch 'AadPremiumLicenseRequired|Entra ID P2|Premium P2') { throw }
+                    }
+                }
+                $ForbiddenHeld = @(@($HeldRoles.roleTemplateId) + @($PimRoleIds) | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ } | Sort-Object -Unique)
+                if ($ForbiddenHeld.Count -gt 0) {
+                    $Refusal = "target holds directory role(s) outside the caller's JIT Role Template ($($ForbiddenHeld -join ', '))"
+                }
+            } catch {
+                $Refusal = "target directory roles could not be read: $($_.Exception.Message)"
+            }
+        }
+        if ($Refusal) {
+            $Message = "Blocked JIT Admin $Action of $($User.UserPrincipalName): $Refusal"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+    }
+
+    if ($IsGrantAction) {
+        # Role and group ids are pasted into Graph paths — reject anything that is not a GUID.
+        $InvalidGrantIds = [System.Collections.Generic.List[string]]::new()
+        $NormalizedRoles = [System.Collections.Generic.List[string]]::new()
+        $NormalizedGroups = [System.Collections.Generic.List[string]]::new()
+        foreach ($RoleCandidate in @($Roles)) {
+            if (-not $RoleCandidate) { continue }
+            $Parsed = [guid]::Empty
+            if (-not [guid]::TryParse([string]$RoleCandidate, [ref]$Parsed)) {
+                $InvalidGrantIds.Add([string]$RoleCandidate)
+            } else {
+                $NormalizedRoles.Add($Parsed.ToString('D'))
+            }
+        }
+        foreach ($GroupCandidate in @($Groups)) {
+            if (-not $GroupCandidate) { continue }
+            $Parsed = [guid]::Empty
+            if (-not [guid]::TryParse([string]$GroupCandidate, [ref]$Parsed)) {
+                $InvalidGrantIds.Add([string]$GroupCandidate)
+            } else {
+                $NormalizedGroups.Add($Parsed.ToString('D'))
+            }
+        }
+        if ($InvalidGrantIds.Count -gt 0) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): role/group id(s) must be GUIDs ($($InvalidGrantIds -join ', '))"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+        $Roles = @($NormalizedRoles)
+        $Groups = @($NormalizedGroups)
+
+        $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): calling principal roles could not be determined"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+        # Scheduler-only / settings-only roles must not grant directory roles just because they
+        # have no JIT template. Require Identity.Role.ReadWrite (or admin) on the write path.
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): caller does not hold Identity.Role.ReadWrite"
+            Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+            throw $Message
+        }
+        if ($AllowedRoles.Restricted) {
+            if ($Action -in @('AddGroups', 'AddRolesAndGroups') -and @($Groups).Where({ $_ }).Count -gt 0) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): group membership elevation is not permitted for template-restricted callers"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+            $ForbiddenRoles = @($Roles | Where-Object { $_ -and $AllowedRoles.AllowedRoleIds -notcontains $_ })
+            if ($ForbiddenRoles.Count -gt 0) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): role(s) outside the JIT Role Template allow-list ($($ForbiddenRoles -join ', '))"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+
+        if (Get-CIPPJITAdminApprovalRequirement -Roles $Roles -TenantFilter $TenantFilter -GroupOrTapElevation:($Action -in @('AddGroups', 'AddRolesAndGroups') -and @($Groups).Where({ $_ }).Count -gt 0)) {
+            $ApprovalTable = Get-CIPPTable -TableName 'JITAdminRequests'
+            $ParsedId = [guid]::Empty
+            $Approval = if ([guid]::TryParse($ApprovalRequestId, [ref]$ParsedId)) {
+                Get-CIPPAzDataTableEntity @ApprovalTable -Filter "PartitionKey eq 'JITAdminRequest' and RowKey eq '$ParsedId'"
+            }
+            $Covered = $Approval.State -eq 'Completed' -and $Approval.Tenant -eq $TenantFilter -and $Approval.TargetUser -eq $User.UserPrincipalName -and
+                @($Roles).Where({ $_ -and $_ -notin @($Approval.RoleIds | ConvertFrom-Json) }).Count -eq 0 -and
+                @($Groups).Where({ $_ -and $_ -notin @($Approval.GroupIds | ConvertFrom-Json) }).Count -eq 0
+            if (-not $Covered) {
+                $Message = "Blocked JIT Admin elevation of $($User.UserPrincipalName): no approved JIT Admin request covers it"
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
         }
     }
 

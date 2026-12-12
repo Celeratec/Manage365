@@ -20,6 +20,9 @@ BeforeAll {
     function New-GraphPostRequest { param($uri, $tenantid, $type, $body, $AsApp) }
     function New-GraphBulkRequest { param($Requests, $tenantid, $scope, $asapp) }
     function New-ExoRequest { param($tenantid, $cmdlet, $cmdParams, $Select, $Anchor, $UseSystemMailbox) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
     function Set-CIPPUserLicense { param($UserId, $TenantFilter, $AddLicenses, $RemoveLicenses, $Headers, $APIName) }
     function Set-CIPPCopyGroupMembers { param($Headers, $CopyFromId, $UserID, $TenantFilter) }
     function Add-CIPPAlias { param($User, $Aliases, $UserPrincipalName, $TenantFilter, $APIName, $Headers) }
@@ -54,7 +57,7 @@ BeforeAll {
     function New-TestUserObj {
         param($AddToGroups, $RemoveFromGroups)
         [pscustomobject]@{
-            id               = 'user-guid'
+            id               = '5f0c2d1e-7a4b-4c3d-9e8f-1a2b3c4d5e6f'
             tenantFilter     = 'contoso.com'
             username         = 'sseck'
             Domain           = 'contoso.com'
@@ -70,7 +73,12 @@ Describe 'Set-CIPPUser - group membership' {
         Mock -CommandName Write-LogMessage -MockWith { }
         Mock -CommandName New-GraphPostRequest -MockWith { }
         Mock -CommandName New-ExoRequest -MockWith { }
-        Mock -CommandName New-GraphGetRequest -MockWith { @() }
+        Mock -CommandName New-GraphGetRequest -MockWith {
+            [pscustomobject]@{ id = 'group'; isAssignableToRole = $false }
+        }
+        Mock -CommandName Get-CIPPJITAdminAllowedRoles -MockWith {
+            [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() }
+        }
         Mock -CommandName Set-CIPPCopyGroupMembers -MockWith { [PSCustomObject]@{ Success = @(); Error = @() } }
         # By default the group lookup tells us nothing, so the option's own fields decide.
         # The mock reads script scope because it runs long after Set-GroupLookup has returned.
@@ -118,7 +126,7 @@ Describe 'Set-CIPPUser - group membership' {
             Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter {
                 $cmdlet -eq 'Add-DistributionGroupMember' -and
                 $cmdParams.Identity -eq 'group-dl' -and
-                $cmdParams.Member -eq 'user-guid' -and
+                $cmdParams.Member -eq '5f0c2d1e-7a4b-4c3d-9e8f-1a2b3c4d5e6f' -and
                 $cmdParams.BypassSecurityGroupManagerCheck -eq $true -and
                 $tenantid -eq 'contoso.com'
             }
@@ -133,7 +141,7 @@ Describe 'Set-CIPPUser - group membership' {
             $null = Set-CIPPUser -UserObj $UserObj -APIName 'Edit User'
 
             Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter {
-                $body -like '*directoryObjects/user-guid*'
+                $body -like '*directoryObjects/5f0c2d1e-7a4b-4c3d-9e8f-1a2b3c4d5e6f*'
             }
         }
 
@@ -190,7 +198,7 @@ Describe 'Set-CIPPUser - group membership' {
             @{ Label = 'plain security group'; Calculated = 'generic'; Display = 'Security'; Route = 'Graph'; Exo = 0; Graph = 1 }
         ) {
             $UserObj = New-TestUserObj -RemoveFromGroups @(
-                New-GroupOption -Label 'Target' -Value 'group-1' -GroupType $Display -CalculatedGroupType $Calculated
+                New-GroupOption -Label 'Target' -Value '1b2c3d4e-0000-4000-8000-000000000001' -GroupType $Display -CalculatedGroupType $Calculated
             )
 
             $null = Set-CIPPUser -UserObj $UserObj -APIName 'Edit User'
@@ -201,13 +209,13 @@ Describe 'Set-CIPPUser - group membership' {
 
         It 'deletes the membership reference for the specific user through Graph' {
             $UserObj = New-TestUserObj -RemoveFromGroups @(
-                New-GroupOption -Label 'All-Users' -Value 'group-sec' -GroupType 'Security' -CalculatedGroupType 'generic'
+                New-GroupOption -Label 'All-Users' -Value '1b2c3d4e-0000-4000-8000-000000000002' -GroupType 'Security' -CalculatedGroupType 'generic'
             )
 
             $Result = Set-CIPPUser -UserObj $UserObj -APIName 'Edit User'
 
             Should -Invoke New-GraphPostRequest -Times 1 -Exactly -ParameterFilter {
-                $uri -like '*/groups/group-sec/members/user-guid/*' -and $type -eq 'DELETE'
+                $uri -like '*/groups/1b2c3d4e-0000-4000-8000-000000000002/members/5f0c2d1e-7a4b-4c3d-9e8f-1a2b3c4d5e6f/*' -and $type -eq 'DELETE'
             }
             $Result.Results | Should -Contain 'Success. Safiyah Seck has been removed from All-Users'
         }
@@ -309,7 +317,7 @@ Describe 'Set-CIPPUser - group membership' {
             $UserObj = New-TestUserObj -AddToGroups @(
                 New-GroupOption -Label 'All Office' -Value 'group-dl' -GroupType 'Distribution List' -CalculatedGroupType 'distributionList'
             ) -RemoveFromGroups @(
-                New-GroupOption -Label 'All-Users' -Value 'group-sec' -GroupType 'Security' -CalculatedGroupType 'generic'
+                New-GroupOption -Label 'All-Users' -Value '1b2c3d4e-0000-4000-8000-000000000002' -GroupType 'Security' -CalculatedGroupType 'generic'
             )
 
             $Result = Set-CIPPUser -UserObj $UserObj -APIName 'Edit User'

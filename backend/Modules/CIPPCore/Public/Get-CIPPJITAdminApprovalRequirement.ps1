@@ -6,14 +6,20 @@ function Get-CIPPJITAdminApprovalRequirement {
         Internal
     #>
     [CmdletBinding()]
-    param([string[]]$Roles, [string]$TenantFilter)
+    param(
+        [string[]]$Roles,
+        [string]$TenantFilter,
+        # Group membership or TAP-for-existing-user elevations grant privilege without naming a
+        # directory role id, so they must still trigger approval when the policy is enabled.
+        [switch]$GroupOrTapElevation
+    )
 
     $Table = Get-CIPPTable -TableName Config
     $Settings = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'JITAdminSettings' and RowKey eq 'JITAdminSettings'"
     if ($Settings.RequireApproval -ne $true) { return $null }
 
     $TriggerRoles = @(if ($Settings.ApprovalTriggerRoles) { ($Settings.ApprovalTriggerRoles | ConvertFrom-Json).value }).Where({ $_ })
-    if ($TriggerRoles.Count -gt 0 -and @($Roles).Where({ $_ -in $TriggerRoles }).Count -eq 0) { return $null }
+    if (-not $GroupOrTapElevation -and $TriggerRoles.Count -gt 0 -and @($Roles).Where({ $_ -in $TriggerRoles }).Count -eq 0) { return $null }
 
     # No tenants selected means approval applies in every tenant
     $ApprovalTenants = @(if ($Settings.ApprovalTenants) { $Settings.ApprovalTenants | ConvertFrom-Json }).Where({ $_ })

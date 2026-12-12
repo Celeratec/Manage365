@@ -39,6 +39,26 @@ function Add-CIPPGroupOwner {
         $ODataBindString = 'https://graph.microsoft.com/v1.0/directoryObjects/{0}'
         $Group = Get-CIPPGroupType -GroupId $GroupId -TenantFilter $TenantFilter
         $GroupName = $Group.DisplayName
+
+        # Owner writes on privileged groups elevate the same way membership does — same JIT gate.
+        if (Test-CIPPGroupMembershipElevationTarget -GroupId $GroupId -TenantFilter $TenantFilter) {
+            $MustRefuse = $true
+            if ($Headers) {
+                $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+                $MustRefuse = (($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) -or $AllowedRoles.Restricted)
+            }
+            if ($MustRefuse) {
+                $Message = "Blocked adding owners to privileged group '$GroupName': caller is restricted by a JIT Role Template or could not be identified."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+            if (Get-CIPPJITAdminApprovalRequirement -Roles @() -TenantFilter $TenantFilter -GroupOrTapElevation) {
+                $Message = "Blocked adding owners to privileged group '$GroupName': this ownership change requires an approved JIT Admin request."
+                Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $Message -Sev 'Alert'
+                throw $Message
+            }
+        }
+
         $ResolvedOwners = @(Resolve-CIPPDirectoryId -Identity $Owner -TenantFilter $TenantFilter)
 
         $SuccessfulUsers = [System.Collections.Generic.List[string]]::new()

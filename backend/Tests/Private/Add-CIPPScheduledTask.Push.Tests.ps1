@@ -17,6 +17,7 @@ BeforeAll {
     function Write-LogMessage { param($headers, $API, $message, $Sev, $Tenant) }
 
     . $FunctionPath
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/Authentication/Get-CIPPHeaderPrincipalHash.ps1')
 
     $script:Headers = @{ 'x-ms-client-principal' = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((@{ userDetails = 'tech@msp.example' } | ConvertTo-Json -Compress))) }
     function New-TaskRequest {
@@ -65,5 +66,17 @@ Describe 'Add-CIPPScheduledTask Push enrolment guard' {
         Mock Get-CIPPAzDataTableEntity { @() }
         Add-CIPPScheduledTask -Task (New-TaskRequest -Channels @('Email')) -Hidden $false -Headers $script:Headers | Should -Not -Match '^Error'
         Should -Invoke Get-CIPPAzDataTableEntity -Times 0 -ParameterFilter { $Filter -like "PartitionKey eq 'tech@msp.example'*" }
+    }
+
+    It 'stamps the creating principal from the live headers' {
+        Mock Get-CIPPAzDataTableEntity { @() }
+        $null = Add-CIPPScheduledTask -Task (New-TaskRequest -Channels @('Email')) -Hidden $false -Headers $script:Headers
+        $script:Persisted[0].CreatingPrincipalHash | Should -Be (Get-CIPPHeaderPrincipalHash -Headers $script:Headers)
+    }
+
+    It 'does not stamp a creating principal without live headers' {
+        Mock Get-CIPPAzDataTableEntity { @() }
+        $null = Add-CIPPScheduledTask -Task (New-TaskRequest -Channels @('Email')) -Hidden $false
+        $script:Persisted[0].Keys | Should -Not -Contain 'CreatingPrincipalHash'
     }
 }

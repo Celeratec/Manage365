@@ -131,11 +131,94 @@ function Invoke-ExecJITAdmin {
 
     # Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role).
     # Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we
-    # trust its result rather than swallowing errors here.
+    # trust its result rather than swallowing errors here. Group membership elevation is refused
+    # for restricted callers — templates are role-id allow-lists and have no permitted-group set.
     $RequestedRoles = @($Request.Body.AdminRoles.value | Where-Object { $_ })
-    if ($RequestedRoles.Count -gt 0) {
+    $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
+
+    # Resolve ExpireAction once; approval rows and the expiry scheduled task must use the same value.
+    $ExpireActionValue = [string]($Request.Body.ExpireAction.value ?? $Request.Body.ExpireAction)
+    if ($ExpireActionValue -notin @('DeleteUser', 'DisableUser', 'RemoveRoles', 'RemoveRolesAndGroups')) {
+        $ExpireActionValue = 'RemoveRoles'
+    }
+    $Request.Body | Add-Member -NotePropertyName ExpireAction -NotePropertyValue ([pscustomobject]@{ value = $ExpireActionValue; label = $ExpireActionValue }) -Force
+
+    # Normalize userAction to a single string. An array such as [""] makes both -ne 'create' and
+    # -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass.
+    $UserActionRaw = $Request.Body.userAction
+    if ($UserActionRaw -is [System.Collections.IEnumerable] -and $UserActionRaw -isnot [string]) {
+        $UserActionValues = @($UserActionRaw | ForEach-Object { if ($null -ne $_.value) { "$($_.value)" } else { "$_" } } | Where-Object { $_ -ne '' })
+        if ($UserActionValues.Count -gt 1) {
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::BadRequest
+                    Body       = @{ 'Results' = @('userAction must be a single value: create or select.') }
+                })
+        }
+        $UserAction = if ($UserActionValues.Count -eq 1) { $UserActionValues[0] } else { '' }
+    } else {
+        $UserAction = if ($null -ne $UserActionRaw.value) { "$($UserActionRaw.value)" } else { "$UserActionRaw" }
+    }
+    # create = new user; existing/select = elevate an existing account; blank defaults to existing.
+    if ($UserAction -notin @('create', 'select', 'existing', '')) {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{ 'Results' = @("Unknown userAction '$UserAction'. Use create or existing.") }
+            })
+    }
+
+    # A TAP for an existing account hands out that account's sign-in credential, so it needs the
+    # same authorisation as a role grant — otherwise it can target a Global Administrator.
+    # Destructive expiry actions (DeleteUser/DisableUser) also need the same gate — otherwise a
+    # capped operator can schedule account deletion without the role-template / approval check.
+    $TapForExistingUser = [bool]$Request.Body.UseTAP -and $UserAction -ne 'create'
+    $DestructiveExpire = $ExpireActionValue -in @('DeleteUser', 'DisableUser')
+    if ($RequestedRoles.Count -gt 0 -or $RequestedGroups.Count -gt 0 -or $TapForExistingUser -or $DestructiveExpire) {
         $AllowedRoles = Get-CIPPJITAdminAllowedRoles -Headers $Headers
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'Resolved' -and -not $AllowedRoles.Resolved) {
+            $ErrorMessage = 'The roles of the calling principal could not be determined, so this JIT Admin elevation cannot be authorized.'
+            Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::Forbidden
+                    Body       = @{'Results' = @($ErrorMessage) }
+                })
+        }
+        # Same write-path requirement as Set-CIPPUserJITAdmin: a scheduler-only role without a JIT
+        # template must not grant roles, mint a TAP or schedule account deletion/disable.
+        if ($AllowedRoles.PSObject.Properties.Name -contains 'CanAssignDirectoryRoles' -and -not $AllowedRoles.CanAssignDirectoryRoles) {
+            $ErrorMessage = 'You do not hold Identity.Role.ReadWrite, so this JIT Admin elevation cannot be authorized.'
+            Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+            return ([HttpResponseContext]@{
+                    StatusCode = [HttpStatusCode]::Forbidden
+                    Body       = @{'Results' = @($ErrorMessage) }
+                })
+        }
         if ($AllowedRoles.Restricted) {
+            # Deleting or disabling an account CIPP just created is routine cleanup; doing it to an
+            # existing account (possibly a Global Administrator) is not something a capped operator may schedule.
+            if ($DestructiveExpire -and $UserAction -ne 'create') {
+                $ErrorMessage = "Expiry action '$ExpireActionValue' on an existing user is not permitted for callers restricted by a JIT Role Template."
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
+            if ($RequestedGroups.Count -gt 0) {
+                $ErrorMessage = 'Group membership elevation is not permitted for callers restricted by a JIT Role Template.'
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
+            if ($TapForExistingUser) {
+                $ErrorMessage = 'Temporary Access Pass generation for an existing user is not permitted for callers restricted by a JIT Role Template.'
+                Write-LogMessage -headers $Headers -API $APIName -message $ErrorMessage -Sev 'Error'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = @{'Results' = @($ErrorMessage) }
+                    })
+            }
             $ForbiddenRoles = @($RequestedRoles | Where-Object { $AllowedRoles.AllowedRoleIds -notcontains $_ })
             if ($ForbiddenRoles.Count -gt 0) {
                 $ForbiddenLabels = @($Request.Body.AdminRoles | Where-Object { $ForbiddenRoles -contains $_.value } | ForEach-Object { $_.label ?? $_.value })
@@ -151,20 +234,43 @@ function Invoke-ExecJITAdmin {
     }
 
     if (-not $ApprovalRequestId) {
-        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter
+        $ApprovalRequirement = Get-CIPPJITAdminApprovalRequirement -Roles $RequestedRoles -TenantFilter $TenantFilter -GroupOrTapElevation:($RequestedGroups.Count -gt 0 -or $TapForExistingUser -or $DestructiveExpire)
         if ($ApprovalRequirement) {
             $CallingUser = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
-            $RequestedGroups = @($Request.Body.GroupMemberships.value | Where-Object { $_ })
+            # Approver-facing names must come from the ids being granted, not requester-supplied labels.
+            $RoleNameById = @{}
+            foreach ($Entry in @(Get-CIPPPrivilegedRoleTemplateIds -WithNames)) { $RoleNameById[$Entry.Id] = $Entry.DisplayName }
+            $ResolvedRoleNames = @(foreach ($RoleId in $RequestedRoles) {
+                    $Resolved = $RoleNameById[$RoleId]
+                    if (-not $Resolved) {
+                        try {
+                            $Resolved = (New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions/$RoleId`?`$select=id,displayName" -tenantid $TenantFilter).displayName
+                        } catch { $Resolved = $null }
+                    }
+                    if ($Resolved) { "$Resolved ($RoleId)" } else { [string]$RoleId }
+                }) -join ', '
+            $ResolvedGroupNames = @(foreach ($GroupId in $RequestedGroups) {
+                    try {
+                        $GroupMeta = New-GraphGetRequest -uri "https://graph.microsoft.com/v1.0/groups/$GroupId`?`$select=id,displayName" -tenantid $TenantFilter
+                        if ($GroupMeta.displayName) { "$($GroupMeta.displayName) ($GroupId)" } else { [string]$GroupId }
+                    } catch { [string]$GroupId }
+                }) -join ', '
+            $ResolvedTargetUser = if ($UserAction -eq 'create') {
+                '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain)
+            } else {
+                [string]($Request.Body.existingUser.value)
+            }
             $ApprovalRow = @{
                 PartitionKey      = 'JITAdminRequest'
                 RowKey            = [string][guid]::NewGuid()
                 State             = 'Pending'
                 Tenant            = [string]$TenantFilter
-                TargetUser        = [string]$(if ($Request.Body.userAction -eq 'create') { '{0}@{1}' -f $Request.Body.Username, ($Request.Body.Domain.value ?? $Request.Body.Domain) } else { $Request.Body.existingUser.label ?? $Request.Body.existingUser.value })
+                TargetUser        = $ResolvedTargetUser
                 RoleIds           = [string](ConvertTo-Json -InputObject $RequestedRoles -Compress)
-                RoleNames         = [string](@($Request.Body.AdminRoles | ForEach-Object { $_.label ?? $_.value }) -join ', ')
+                RoleNames         = [string]$ResolvedRoleNames
                 GroupIds          = [string](ConvertTo-Json -InputObject $RequestedGroups -Compress)
-                GroupNames        = [string](@($Request.Body.GroupMemberships | ForEach-Object { $_.label ?? $_.value }) -join ', ')
+                GroupNames        = [string]$ResolvedGroupNames
+                ExpireAction      = [string]$ExpireActionValue
                 Reason            = [string]$Request.Body.Reason
                 StartDate         = [string]$Request.Body.StartDate
                 EndDate           = [string]$Request.Body.EndDate
@@ -190,7 +296,7 @@ function Invoke-ExecJITAdmin {
         }
     }
 
-    if ($Request.Body.userAction -eq 'create') {
+    if ($UserAction -eq 'create') {
         $Domain = $Request.Body.Domain.value ? $Request.Body.Domain.value : $Request.Body.Domain
         $Username = "$($Request.Body.Username)@$($Domain)"
         Write-Information "Creating JIT Admin user: $($Request.Body.username)"
@@ -378,7 +484,12 @@ function Invoke-ExecJITAdmin {
     } catch {
         Write-Information "Could not read the JIT Admin caller: $($_.Exception.Message)"
     }
-    $RoleNames = @($Request.Body.AdminRoles | ForEach-Object { $_.label ?? $_.value } | Where-Object { $_ }) -join ', '
+    $RoleNameById = @{}
+    foreach ($Entry in @(Get-CIPPPrivilegedRoleTemplateIds -WithNames)) { $RoleNameById[$Entry.Id] = $Entry.DisplayName }
+    $RoleNames = @(foreach ($RoleId in @($Request.Body.AdminRoles.value | Where-Object { $_ })) {
+            $Resolved = $RoleNameById[$RoleId]
+            if ($Resolved) { "$Resolved ($RoleId)" } else { [string]$RoleId }
+        }) -join ', '
     $AssignmentLog = @{
         Tenant = [string]$TenantFilter
         User   = [string]$Username
@@ -408,22 +519,35 @@ function Invoke-ExecJITAdmin {
             Push    = [bool]($Request.Body.PostExecution | Where-Object -Property value -EQ 'Push')
         }
     }
+    # Live headers let Add-CIPPScheduledTask stamp the creating principal, which
+    # Set-CIPPUserJITAdmin requires before it trusts the replayed Headers at run time.
+    $EnableTaskResult = if ($StartsLater) {
+        Add-CIPPScheduledTask -Task $TaskBody -hidden $false -Headers $Headers
+    } else {
+        Add-CIPPScheduledTask -Task $TaskBody -hidden $false -RunNow -Headers $Headers
+    }
+    if ("$EnableTaskResult" -like 'Error*') {
+        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Could not schedule JIT Admin enable task for $Username`: $EnableTaskResult" -Sev 'Error'
+        $Results.Add("Failed to schedule JIT Admin enable task for $Username`: $EnableTaskResult")
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = @{'Results' = @($Results) }
+            })
+    }
     if ($StartsLater) {
-        Add-CIPPScheduledTask -Task $TaskBody -hidden $false
-        if ($Request.Body.userAction -ne 'create') {
+        if ($UserAction -ne 'create') {
             Set-CIPPUserJITAdminProperties -TenantFilter $TenantFilter -UserId $Request.Body.existingUser.value -Expiration $Expiration -StartDate $Start -Reason $Request.Body.Reason -CreatedBy (([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails)
         }
         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin enable task for $Username" -Sev 'Info'
         $Results.Add("Scheduling JIT Admin enable task for $Username")
     } else {
-        $null = Add-CIPPScheduledTask -Task $TaskBody -hidden $false -RunNow
         Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Queued JIT Admin enable task for $Username to run now" -Sev 'Info'
         $Results.Add("Queued JIT Admin enable task for $Username to run now")
     }
 
     $DisableTaskBody = [pscustomobject]@{
         TenantFilter  = $TenantFilter
-        Name          = "JIT Admin ($($Request.Body.ExpireAction.value)): $Username"
+        Name          = "JIT Admin ($ExpireActionValue): $Username"
         AlertComment  = if (![string]::IsNullOrWhiteSpace($Request.Body.Reason)) { "JIT Reason: $($Request.Body.Reason)" } else { $null }
         Command       = @{
             value = 'Set-CIPPUserJITAdmin'
@@ -437,7 +561,7 @@ function Invoke-ExecJITAdmin {
             Roles        = $Request.Body.AdminRoles.value
             Groups       = $Request.Body.GroupMemberships.value
             Reason       = $Request.Body.Reason
-            Action       = $Request.Body.ExpireAction.value
+            Action       = $ExpireActionValue
         }
         PostExecution = @{
             Webhook = [bool]($Request.Body.PostExecution | Where-Object -Property value -EQ 'webhook')
@@ -447,9 +571,10 @@ function Invoke-ExecJITAdmin {
         }
         ScheduledTime = $Request.Body.EndDate
     }
-    $null = Add-CIPPScheduledTask -Task $DisableTaskBody -hidden $false
-    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin $($Request.Body.ExpireAction.value) task for $Username" -Sev 'Info'
-    $Results.Add("Scheduling JIT Admin $($Request.Body.ExpireAction.value) task for $Username")
+    # Stamp the creating principal so Set-CIPPUserJITAdmin can re-authorise a DeleteUser/DisableUser expiry at run time.
+    $null = Add-CIPPScheduledTask -Task $DisableTaskBody -hidden $false -Headers $Headers
+    Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message "Scheduled JIT Admin $ExpireActionValue task for $Username" -Sev 'Info'
+    $Results.Add("Scheduling JIT Admin $ExpireActionValue task for $Username")
 
     return ([HttpResponseContext]@{
             StatusCode = $StatusCode

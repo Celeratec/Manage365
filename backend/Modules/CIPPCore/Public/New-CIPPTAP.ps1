@@ -12,6 +12,8 @@ function New-CIPPTAP {
     )
 
     try {
+        Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Temporary Access Pass creation'
+
         # Build the request body based on provided parameters
         $RequestBody = @{}
 

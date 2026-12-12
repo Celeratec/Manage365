@@ -135,7 +135,7 @@ function Invoke-CippWebhookProcessing {
                 $BecActions = @($BecActionsRaw | ForEach-Object { if ($_ -and $_.PSObject.Properties['value']) { $_.value } else { $_ } } | Where-Object { $_ })
                 if ($BecActions.Count -eq 0) { $BecActions = @('ResetPassword', 'DisableAccount', 'RevokeSessions', 'DisableInboxRules') }
                 try {
-                    $ContainmentRows = Invoke-CIPPBecContainment -TenantFilter $TenantFilter -UserId $Data.UserId -UserPrincipalName $Username -Actions $BecActions -Confirmed -Redacted -Headers 'Alert Engine' -APIName 'Alert Engine'
+                    $ContainmentRows = Invoke-CIPPBecContainment -TenantFilter $TenantFilter -UserId $Data.UserId -UserPrincipalName $Username -Actions $BecActions -Confirmed -Redacted -Headers 'Alert Engine' -APIName 'Alert Engine' -AllowAlertEngine
                     foreach ($Row in @($ContainmentRows)) { "$($Row.Action) ($($Row.state)): $($Row.resultText)" }
                 } catch {
                     Write-Host "BEC containment failed for $Username`: $($_.Exception.Message)"
@@ -146,6 +146,8 @@ function Invoke-CippWebhookProcessing {
             'cippcommand' {
                 $CommandSplat = @{}
                 $action.parameters.psobject.properties | ForEach-Object { $CommandSplat.Add($_.name, $_.value) }
+                # A rule author must not speak as another caller or as the built-in Alert Engine.
+                foreach ($Reserved in @($CommandSplat.Keys | Where-Object { $_ -in @('Headers', 'AllowAlertEngine') })) { $CommandSplat.Remove($Reserved) }
                 if ($CommandSplat['userid']) { $CommandSplat['userid'] = $Data.UserId }
                 if ($CommandSplat['tenantfilter']) { $CommandSplat['tenantfilter'] = $TenantFilter }
                 if ($CommandSplat['tenant']) { $CommandSplat['tenant'] = $TenantFilter }
