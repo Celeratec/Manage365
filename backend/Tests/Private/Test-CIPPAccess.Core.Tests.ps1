@@ -642,6 +642,60 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
                 Should -Throw -ExpectedMessage "Your roles don't include *"
         }
 
+        It 'DENIES Body.assignedTenants naming AllTenants without an AllTenants grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-1'; label = 'T1' }, [pscustomobject]@{ value = 'AllTenants'; label = 'All'; type = 'Tenant' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't allow this on all tenants*"
+        }
+
+        It 'ALLOWS Body.assignedTenants naming AllTenants with an AllTenants grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleAll'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('AllTenants'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'AllTenants'; label = 'All'; type = 'Tenant' }) }
+            Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleAll') -Body $Body) | Should -BeTrue
+        }
+
+        It 'DENIES a Body.assignedTenants group selector the role does not grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'group-x'; label = 'Everyone'; type = 'Group' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.assignedTenants naming an out-of-scope tenant on AnyTenant endpoints' {
+            $Saved = $script:CIPPFunctionPermissions
+            try {
+                $script:CIPPFunctionPermissions = @{
+                    'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+                }
+                Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                    [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+                }
+                $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+                { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                    Should -Throw -ExpectedMessage "Your roles don't include *"
+            } finally {
+                $script:CIPPFunctionPermissions = $Saved
+            }
+        }
+
+        It 'does not read tenants from Body.assignments (Intune / PIM assignment objects)' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{
+                tenantFilter = 'tenant-1'
+                assignments  = @([pscustomobject]@{ id = 'assign-1'; target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'g-1' } })
+            }
+            Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) | Should -BeTrue
+        }
+
         It 'DENIES Body.tenants naming an out-of-scope tenant' {
             Mock -CommandName Get-CIPPRolePermissions -MockWith {
                 [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }

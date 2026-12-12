@@ -387,7 +387,9 @@ function Test-CIPPAccess {
                 # count. A body that names the same tenant key twice under different casing is
                 # ambiguous (the scope check and the handler could read different values), so it is
                 # refused. Multi-post (array) bodies contribute the tenant keys of every element.
-                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants', 'assignedtenants', 'assignments')
+                # 'assignments' is deliberately absent: Intune and PIM bodies use it for group/policy
+                # assignment objects, and no endpoint reads tenants from it.
+                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants', 'assignedtenants')
                 $CollectTenantKeys = {
                     param($Source, [hashtable]$Into, [string]$Where)
                     $Elements = if ($Source -is [System.Collections.IEnumerable] -and $Source -isnot [string] -and $Source -isnot [System.Collections.IDictionary]) { @($Source) } else { @(, $Source) }
@@ -454,8 +456,7 @@ function Test-CIPPAccess {
                         $BodyPropsEarly['defaultdomainname'],
                         $BodyPropsEarly['tenants'],
                         $BodyPropsEarly['selectedtenants'],
-                        $BodyPropsEarly['assignedtenants'],
-                        $BodyPropsEarly['assignments']
+                        $BodyPropsEarly['assignedtenants']
                     )
                 }
                 foreach ($Named in $Sources) {
@@ -577,7 +578,7 @@ function Test-CIPPAccess {
                 # ListExternalTenantInfo). Case-insensitive keys already collected above.
                 $ForceScopeKeyNames = @(
                     'tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname',
-                    'tenants', 'selectedtenants'
+                    'tenants', 'selectedtenants', 'assignedtenants'
                 )
                 $NamedTenantsForceScope = $false
                 foreach ($KeyName in $ForceScopeKeyNames) {

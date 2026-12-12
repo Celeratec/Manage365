@@ -206,8 +206,12 @@ function Push-ExecScheduledCommand {
         return
     }
     $BlockedCommands = Get-CIPPSchedulerBlockedCommands
+    # Activity-trigger entrypoints take a single Item bag and route their own tenant, task and caller
+    # identity from it, out of reach of the tenant coercion and principal check below.
+    $IsActivityTrigger = $Command.Parameters.ContainsKey('Item') -or
+        ("$($Command.Module)" -eq 'CIPPActivityTriggers' -and ($Command.Name ?? $Item.Command) -like '*Push-*')
     # Get-Command also resolves module-qualified names, so check the resolved name as well.
-    if ($Item.Command -in $BlockedCommands -or ($Command.Name -and $Command.Name -in $BlockedCommands)) {
+    if ($Item.Command -in $BlockedCommands -or ($Command.Name -and $Command.Name -in $BlockedCommands) -or $IsActivityTrigger) {
         $Results = "Task blocked: '$($Item.Command)' is not permitted to run as a scheduled task."
         $State = 'Failed'
         Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Blocked execution of restricted command '$($Item.Command)' in task $($task.Name)" -sev Warning
@@ -240,6 +244,12 @@ function Push-ExecScheduledCommand {
         Write-Information "Failed to remove parameters: $($_.Exception.Message)"
     }
 
+    # The Alert Engine credential-write exemption belongs to built-in automation only; stored task
+    # parameters are user input. Keys are matched case-insensitively because splatting binds that way.
+    foreach ($ReservedKey in @($commandParameters.Keys | Where-Object { $_ -eq 'AllowAlertEngine' })) {
+        $commandParameters.Remove($ReservedKey)
+    }
+
     # Replayed Headers only stand for the task creator while they match the principal stamped from
     # the live request; otherwise drop them so identity-gated writes fail closed.
     if (-not [string]::IsNullOrWhiteSpace($CurrentTask.CreatingPrincipalHash)) {
@@ -251,22 +261,86 @@ function Push-ExecScheduledCommand {
         }
     }
 
+    # Headers nested in another parameter (Item, Parameters, ...) are replayed as the caller by whatever
+    # dispatches that bag, so they may only restate the identity validated above.
+    $TrustedPrincipalHash = if (-not [string]::IsNullOrWhiteSpace($CurrentTask.CreatingPrincipalHash)) {
+        $CurrentTask.CreatingPrincipalHash
+    } else {
+        $TopLevelHeaderKey = @($commandParameters.Keys | Where-Object { $_ -eq 'Headers' }) | Select-Object -First 1
+        if ($TopLevelHeaderKey) { Get-CIPPHeaderPrincipalHash -Headers $commandParameters[$TopLevelHeaderKey] }
+    }
+    $NestedHeaders = [System.Collections.Generic.List[object]]::new()
+    $FindNestedHeaders = {
+        param($Value, [int]$Depth)
+        if ($null -eq $Value -or $Value -is [string] -or $Depth -gt 32) { return }
+        if ($Value -is [System.Collections.IDictionary]) {
+            foreach ($Key in @($Value.Keys)) {
+                if ("$Key" -eq 'Headers' -and $null -ne $Value[$Key]) { $NestedHeaders.Add($Value[$Key]) }
+                & $FindNestedHeaders $Value[$Key] ($Depth + 1)
+            }
+        } elseif ($Value -is [System.Collections.IEnumerable]) {
+            foreach ($Element in $Value) { & $FindNestedHeaders $Element ($Depth + 1) }
+        }
+    }
+    foreach ($Key in @($commandParameters.Keys | Where-Object { $_ -ne 'Headers' })) {
+        & $FindNestedHeaders $commandParameters[$Key] 1
+    }
+    $ForgedNestedHeaders = @($NestedHeaders | Where-Object { -not $TrustedPrincipalHash -or (Get-CIPPHeaderPrincipalHash -Headers $_) -ne $TrustedPrincipalHash })
+    if ($ForgedNestedHeaders.Count -gt 0) {
+        $Results = "Task blocked: the stored parameters carry nested caller headers that do not match the task's creating principal."
+        $State = 'Failed'
+        Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Task $($task.Name): refused because nested caller headers in its stored parameters do not match the creating principal." -sev Alert
+        if (!$IsMultiTenantExecution) {
+            Update-AzDataTableEntity -Force @Table -Entity @{
+                PartitionKey = $task.PartitionKey
+                RowKey       = $task.RowKey
+                Results      = "$Results"
+                TaskState    = $State
+            }
+        }
+        Remove-Variable -Name ScheduledTaskId -Scope Script -ErrorAction SilentlyContinue
+        return
+    }
+
     # Stored parameters are user input: the command's tenant parameter is forced to the authorized
     # task tenant so a stored value can never target another tenant. When a command declares more
     # than one tenant-identifying name, only the most specific one is injected and the others are
-    # dropped so the command resolves them itself.
+    # dropped so the command resolves them itself. Stored keys are matched case-insensitively, as
+    # splatting binds them.
     $DeclaredTenantParams = [array](@('TenantFilter', 'Tenant', 'TenantId') | Where-Object { $Function.Parameters.ContainsKey($_) })
     foreach ($TenantParamName in $DeclaredTenantParams) {
-        $StoredTenantValue = $commandParameters[$TenantParamName]
-        $StoredTenantString = [string]($StoredTenantValue.value ?? $StoredTenantValue)
-        if (![string]::IsNullOrWhiteSpace($StoredTenantString) -and $StoredTenantString -ne [string]$Tenant) {
-            Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Task $($task.Name): stored parameter -$TenantParamName value '$StoredTenantString' does not match the authorized tenant '$Tenant' and was overridden." -sev Error
+        foreach ($StoredKey in @($commandParameters.Keys | Where-Object { $_ -eq $TenantParamName })) {
+            $StoredTenantValue = $commandParameters[$StoredKey]
+            $StoredTenantString = [string]($StoredTenantValue.value ?? $StoredTenantValue)
+            if (![string]::IsNullOrWhiteSpace($StoredTenantString) -and $StoredTenantString -ne [string]$Tenant) {
+                Write-LogMessage -API 'Scheduler_UserTasks' -tenant $Tenant -tenantid $TenantInfo.customerId -message "Task $($task.Name): stored parameter -$TenantParamName value '$StoredTenantString' does not match the authorized tenant '$Tenant' and was overridden." -sev Error
+            }
+            $commandParameters.Remove($StoredKey)
         }
         if ($TenantParamName -eq $DeclaredTenantParams[0]) {
             $commandParameters[$TenantParamName] = $Tenant
-        } else {
-            $commandParameters.Remove($TenantParamName)
         }
+    }
+
+    # A nested Item bag is the activity-trigger request shape; any tenant key inside one follows the
+    # authorized task tenant too, at any depth.
+    $CoerceNestedItemTenant = {
+        param($Value, [bool]$InItem, [int]$Depth)
+        if ($null -eq $Value -or $Value -is [string] -or $Depth -gt 32) { return }
+        if ($Value -is [System.Collections.IDictionary]) {
+            foreach ($Key in @($Value.Keys)) {
+                if ($InItem -and "$Key" -in @('TenantFilter', 'Tenant', 'TenantId')) {
+                    $Value[$Key] = $Tenant
+                } else {
+                    & $CoerceNestedItemTenant $Value[$Key] ($InItem -or "$Key" -eq 'Item') ($Depth + 1)
+                }
+            }
+        } elseif ($Value -is [System.Collections.IEnumerable]) {
+            foreach ($Element in $Value) { & $CoerceNestedItemTenant $Element $InItem ($Depth + 1) }
+        }
+    }
+    foreach ($Key in @($commandParameters.Keys)) {
+        & $CoerceNestedItemTenant $commandParameters[$Key] ("$Key" -eq 'Item') 1
     }
 
     if ($IsTriggerTask -eq $true -and $Trigger.ExecutePerResource -ne $true) {

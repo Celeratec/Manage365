@@ -37,6 +37,8 @@ function Invoke-ExecBaselineAddStandard {
         if (-not $Definition) { throw "Unknown standard '$Standard'." }
         $Baseline = Get-CIPPBaseline -ID $BaselineId | Select-Object -First 1
         if (-not $Baseline) { throw "Baseline '$BaselineId' was not found." }
+        # The new standard runs on every tenant the baseline is assigned to.
+        Assert-CippTenantAccess -Request $Request -TenantFilter @(Get-CIPPBaselineAssignmentTargets -GUID "$($Baseline.GUID)")
         $User = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
 
         $Variables = [PSCustomObject]@{}
@@ -101,7 +103,7 @@ function Invoke-ExecBaselineAddStandard {
     } catch {
         Write-LogMessage -headers $Request.Headers -API $APIName -message "Failed to add the standard to the baseline: $($_.Exception.Message)" -Sev 'Error'
         $Results = [pscustomobject]@{ Results = "Failed to add the standard to the baseline: $($_.Exception.Message)" }
-        $StatusCode = [HttpStatusCode]::InternalServerError
+        $StatusCode = Get-CippErrorStatusCode -ErrorRecord $_
     }
 
     return ([HttpResponseContext]@{

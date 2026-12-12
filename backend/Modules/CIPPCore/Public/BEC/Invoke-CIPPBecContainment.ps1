@@ -47,6 +47,9 @@ function Invoke-CIPPBecContainment {
         CIPP request headers for logging.
     .PARAMETER APIName
         Logging API name.
+    .PARAMETER AllowAlertEngine
+        Built-in Alert Engine automation only: lets the credential actions run under the 'Alert Engine'
+        header sentinel instead of a caller identity. The scheduler and the audit-rule dispatcher strip it.
     .FUNCTIONALITY
         Internal
     #>
@@ -63,7 +66,8 @@ function Invoke-CIPPBecContainment {
         $RunResults,
         [string]$DeploymentId,
         $Headers,
-        [string]$APIName = 'BECRemediate'
+        [string]$APIName = 'BECRemediate',
+        [switch]$AllowAlertEngine
     )
 
     $Catalog = Get-CIPPBecContainmentActions
@@ -139,7 +143,7 @@ function Invoke-CIPPBecContainment {
             try {
                 switch ($Id) {
                     'ResetPassword' {
-                        $R = Set-CIPPResetPassword -UserID $UserPrincipalName -TenantFilter $TenantFilter -APIName $APIName -Headers $Headers
+                        $R = Set-CIPPResetPassword -UserID $UserPrincipalName -TenantFilter $TenantFilter -APIName $APIName -Headers $Headers -AllowAlertEngine:$AllowAlertEngine
                         & $Add $Id $UserPrincipalName ($R.state ?? 'success') ([string]$R.resultText) $R.copyField
                     }
                     'DisableAccount' {
@@ -164,7 +168,7 @@ function Invoke-CIPPBecContainment {
                         foreach ($MethodId in $MethodIds) {
                             $Target = if ([string]::IsNullOrEmpty($MethodId)) { $UserPrincipalName } else { $MethodId }
                             try {
-                                $R = if ([string]::IsNullOrEmpty($MethodId)) { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -Headers $Headers -APIName $APIName } else { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -MethodId $MethodId -Headers $Headers -APIName $APIName }
+                                $R = if ([string]::IsNullOrEmpty($MethodId)) { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -Headers $Headers -APIName $APIName -AllowAlertEngine:$AllowAlertEngine } else { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -MethodId $MethodId -Headers $Headers -APIName $APIName -AllowAlertEngine:$AllowAlertEngine }
                                 $State = if ([string]$R -like '*No MFA method*') { 'info' } else { 'success' }
                                 & $Add $Id $Target $State ([string]$R) $null
                             } catch {

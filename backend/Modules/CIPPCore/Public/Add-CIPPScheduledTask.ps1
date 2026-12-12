@@ -102,7 +102,8 @@ function Add-CIPPScheduledTask {
                 return "Error - The command '$RequestedCommand' is not permitted to run as a scheduled task."
             }
 
-            if ($RequestedCommand -in (Get-CIPPSchedulerBlockedCommands)) {
+            # CIPPActivityTriggers Push-* entrypoints route their own tenant from an Item bag.
+            if ($RequestedCommand -in (Get-CIPPSchedulerBlockedCommands) -or ($Command.ModuleName -eq 'CIPPActivityTriggers' -and $Command.Name -like 'Push-*')) {
                 Write-LogMessage -headers $Headers -API 'ScheduledTask' -message "Blocked attempt to schedule restricted command: $RequestedCommand" -Sev 'Warning'
                 return "Error - The command '$RequestedCommand' is not permitted to run as a scheduled task."
             }

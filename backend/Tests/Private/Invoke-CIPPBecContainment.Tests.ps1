@@ -1,10 +1,10 @@
 BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     # Every mutator the dispatcher can reach is a stub so a run can prove exactly which ones are invoked.
-    function Set-CIPPResetPassword { param($UserID, $DisplayName, $TenantFilter, $APIName, $Headers, $forceChangePasswordNextSignIn) }
+    function Set-CIPPResetPassword { param($UserID, $DisplayName, $TenantFilter, $APIName, $Headers, $forceChangePasswordNextSignIn, [switch]$AllowAlertEngine) }
     function Set-CIPPSignInState { param($UserID, $AccountEnabled, $TenantFilter, $APIName, $Headers) }
     function Revoke-CIPPSessions { param($userid, $username, $Headers, $APIName, $tenantFilter) }
-    function Remove-CIPPUserMFA { param($UserPrincipalName, $TenantFilter, $MethodId, $Headers, $APIName) }
+    function Remove-CIPPUserMFA { param($UserPrincipalName, $TenantFilter, $MethodId, $Headers, $APIName, [switch]$AllowAlertEngine) }
     function Remove-CIPPUserOAuthGrant { param($TenantFilter, $UserId, $GrantIds, $AppRoleAssignmentIds, $Headers, $APIName) }
     function Disable-CIPPInboxRules { param($TenantFilter, $UserPrincipalName, $RuleIds, $Headers, $APIName) }
     function Set-CIPPForwarding { param($UserID, $ForwardingSMTPAddress, $TenantFilter, $Username, $Headers, $APIName, $Forward, $KeepCopy, $Disable) }
@@ -282,5 +282,15 @@ Describe 'Invoke-CIPPBecContainment' {
         $Rows = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserPrincipalName 'victim@contoso.com' -Actions @('RemoveSharingLinks') -RunResults ([pscustomobject]@{ SharingChanges = @() })
         $Rows[0].state | Should -Be 'info'
         Should -Invoke Remove-CIPPBecSharingLinks -Times 0
+    }
+
+    It 'forwards -AllowAlertEngine to the credential writers only when the caller sets it' {
+        $null = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserPrincipalName 'victim@contoso.com' -Actions @('ResetPassword', 'RemoveMFA') -Confirmed -Headers 'Alert Engine' -AllowAlertEngine
+        Should -Invoke Set-CIPPResetPassword -Times 1 -Exactly -ParameterFilter { $AllowAlertEngine.IsPresent -and $Headers -eq 'Alert Engine' }
+        Should -Invoke Remove-CIPPUserMFA -Times 1 -Exactly -ParameterFilter { $AllowAlertEngine.IsPresent }
+
+        $null = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserPrincipalName 'victim@contoso.com' -Actions @('ResetPassword', 'RemoveMFA') -Confirmed -Headers 'Alert Engine'
+        Should -Invoke Set-CIPPResetPassword -Times 1 -Exactly -ParameterFilter { -not $AllowAlertEngine.IsPresent }
+        Should -Invoke Remove-CIPPUserMFA -Times 1 -Exactly -ParameterFilter { -not $AllowAlertEngine.IsPresent }
     }
 }
