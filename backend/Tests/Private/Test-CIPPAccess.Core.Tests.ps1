@@ -633,6 +633,15 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
                 Should -Throw -ExpectedMessage "Your roles don't include *"
         }
 
+        It 'DENIES Body.assignedTenants naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
         It 'DENIES Body.tenants naming an out-of-scope tenant' {
             Mock -CommandName Get-CIPPRolePermissions -MockWith {
                 [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }

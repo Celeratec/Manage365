@@ -387,7 +387,7 @@ function Test-CIPPAccess {
                 # count. A body that names the same tenant key twice under different casing is
                 # ambiguous (the scope check and the handler could read different values), so it is
                 # refused. Multi-post (array) bodies contribute the tenant keys of every element.
-                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants')
+                $TenantKeyNames = @('tenantfilter', 'tenantid', 'tenant', 'customerid', 'defaultdomainname', 'tenants', 'selectedtenants', 'assignedtenants', 'assignments')
                 $CollectTenantKeys = {
                     param($Source, [hashtable]$Into, [string]$Where)
                     $Elements = if ($Source -is [System.Collections.IEnumerable] -and $Source -isnot [string] -and $Source -isnot [System.Collections.IDictionary]) { @($Source) } else { @(, $Source) }
@@ -453,7 +453,9 @@ function Test-CIPPAccess {
                         $BodyPropsEarly['customerid'],
                         $BodyPropsEarly['defaultdomainname'],
                         $BodyPropsEarly['tenants'],
-                        $BodyPropsEarly['selectedtenants']
+                        $BodyPropsEarly['selectedtenants'],
+                        $BodyPropsEarly['assignedtenants'],
+                        $BodyPropsEarly['assignments']
                     )
                 }
                 foreach ($Named in $Sources) {
