@@ -1034,3 +1034,308 @@ Describe 'Invoke-ListOutboundSpamFilter' {
         $Result.StatusCode | Should -Be 200
     }
 }
+
+Describe 'OutboundSpamFilter tenant precedence (gate and Exchange use the same tenant)' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock Get-NormalizedError { param($Message) return $Message }
+        Mock Get-CippException { param($Exception) return @{ NormalizedError = $Exception.Message } }
+        $script:GateTenant = $null
+        # Stop after the gate: the assertion is on the tenant the gate authorises.
+        Mock Test-CIPPGuardedWriteRequest {
+            $script:GateTenant = $Request.Body.tenantFilter
+            [PSCustomObject]@{ Ok = $false; StatusCode = [HttpStatusCode]::BadRequest; Message = 'stop' }
+        }
+    }
+
+    It 'Remove: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; policyIdentity = 'TestPolicy' }
+        }
+        $null = Invoke-RemoveOutboundSpamFilter -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+
+    It 'Edit: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; policyIdentity = 'TestPolicy' }
+        }
+        $null = Invoke-EditOutboundSpamFilter -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+
+    It 'Toggle: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; ruleIdentity = 'TestRule'; state = 'Enabled' }
+        }
+        $null = Invoke-ToggleOutboundSpamFilterRule -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+}
+
+Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)' {
+    BeforeAll {
+        $GuardedPath = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))) 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1'
+        . $GuardedPath
+        $script:RealGuardedWriteRequest = ${function:Test-CIPPGuardedWriteRequest}
+    }
+
+    BeforeEach {
+        $script:CIPPGuardedWriteHits = [System.Collections.Generic.List[object]]::new()
+        $script:LastGateBody = $null
+        Mock Write-LogMessage { }
+        Mock Get-NormalizedError { param($Message) return $Message }
+        Mock Get-CippException { param($Exception) return @{ NormalizedError = $Exception.Message } }
+        Mock Add-CIPPGuardedWriteAudit { 'audit-id-123' }
+        Mock Test-CIPPOutboundSpamFilterInput { [PSCustomObject]@{ Ok = $true } }
+        Mock Test-CIPPGuardedTenantWritesEnabled { $true }
+        Mock Test-CIPPGuardedWriteRequest {
+            param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
+            $script:LastGateBody = $Request.Body
+            return (& $script:RealGuardedWriteRequest -Request $Request -IsWrite:$IsWrite -DefaultDryRun:$DefaultDryRun)
+        }
+    }
+
+    It 'EditOutboundSpamFilter dry-run accepts ConvertFrom-Json PSCustomObject body (repro ticketNumber 3285817)' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'Default'; IsDefault = $true; Name = 'Default' }
+            }
+            if ($cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy') {
+                throw 'Should not call Set during dry run'
+            }
+        }
+
+        $JsonBody = '{"tenantFilter":"olumc.org","policyIdentity":"Default","AutoForwardingMode":"Off","allowDefault":true,"ticketNumber":"3285817","dryRun":true}'
+        $Body = $JsonBody | ConvertFrom-Json
+        $Body | Should -BeOfType ([PSCustomObject])
+        ($Body -is [System.Collections.IDictionary]) | Should -BeFalse
+        @($Body.PSObject.Properties.Name) | Should -Contain 'ticketNumber'
+
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $Result.Body.ticketNumber | Should -Be '3285817'
+        $Result.Body.Results | Should -Match 'Dry run completed'
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.dryRun | Should -Be $true
+        Should -Invoke New-ExoRequest -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy' } -Times 0
+    }
+
+    It 'EditOutboundSpamFilter dry-run accepts Hashtable body with the same fields' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'Default'; IsDefault = $true; Name = 'Default' }
+            }
+        }
+
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                tenantFilter       = 'olumc.org'
+                policyIdentity     = 'Default'
+                AutoForwardingMode = 'Off'
+                allowDefault       = $true
+                ticketNumber       = '3285817'
+                dryRun             = $true
+            }
+        }
+
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $Result.Body.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+    }
+
+    It 'EditOutboundSpamFilter forwards ticketNumber and dryRun from Query when Body is PSCustomObject without them' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'Default'; IsDefault = $true; Name = 'Default' }
+            }
+        }
+
+        $Body = '{"tenantFilter":"olumc.org","policyIdentity":"Default","AutoForwardingMode":"Off","allowDefault":true}' | ConvertFrom-Json
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{ ticketNumber = '3285817'; dryRun = 'true' }
+            Body    = $Body
+        }
+
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $Result.Body.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.dryRun | Should -Be 'true'
+    }
+
+    It 'RemoveOutboundSpamFilter forwards ticketNumber from ConvertFrom-Json PSCustomObject body' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @()
+            }
+        }
+
+        $Body = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","ticketNumber":"3285817","dryRun":true}' | ConvertFrom-Json
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+
+        $Result = Invoke-RemoveOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+    }
+
+    It 'RemoveOutboundSpamFilter forwards ticketNumber from Hashtable body' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') {
+                return @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy' }
+            }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @()
+            }
+        }
+
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                tenantFilter   = 'tenant1.onmicrosoft.com'
+                policyIdentity = 'TestPolicy'
+                ticketNumber   = '3285817'
+                dryRun         = $true
+            }
+        }
+
+        $Result = Invoke-RemoveOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+    }
+
+    It 'ToggleOutboundSpamFilterRule forwards ticketNumber from ConvertFrom-Json PSCustomObject body' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{ Identity = 'TestRule'; HostedOutboundSpamFilterPolicy = 'TestPolicy' }
+            }
+        }
+
+        $Body = '{"tenantFilter":"tenant1.onmicrosoft.com","ruleIdentity":"TestRule","state":"enable","ticketNumber":"3285817","dryRun":true}' | ConvertFrom-Json
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+
+        $Result = Invoke-ToggleOutboundSpamFilterRule -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+    }
+
+    It 'ToggleOutboundSpamFilterRule forwards ticketNumber from Hashtable body and Query fallback' {
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{ Identity = 'TestRule'; HostedOutboundSpamFilterPolicy = 'TestPolicy' }
+            }
+        }
+
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+            Headers = @{}
+            Query   = @{ ticketNumber = '3285817'; dryRun = 'true' }
+            Body    = @{
+                tenantFilter = 'tenant1.onmicrosoft.com'
+                ruleIdentity = 'TestRule'
+                state        = 'enable'
+            }
+        }
+
+        $Result = Invoke-ToggleOutboundSpamFilterRule -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.DryRun | Should -Be $true
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+    }
+
+    It 'AddOutboundSpamFilter forwards ticketNumber from ConvertFrom-Json PSCustomObject body' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock New-ExoRequest { return @() }
+
+        $Body = '{"Name":"TestPolicy","From":["user@domain.com"],"selectedTenants":{"value":["tenant1.onmicrosoft.com"]},"ticketNumber":"3285817","dryRun":true}' | ConvertFrom-Json
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.Results[0] | Should -Match 'Dry run completed'
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.Keys | Should -Not -Contain 'selectedTenants'
+    }
+
+    It 'AddOutboundSpamFilter forwards ticketNumber from Hashtable body' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock New-ExoRequest { return @() }
+
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                Name            = 'TestPolicy'
+                From            = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber    = '3285817'
+                dryRun          = $true
+            }
+        }
+
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.Results[0] | Should -Match 'Dry run completed'
+        $script:LastGateBody.ticketNumber | Should -Be '3285817'
+        $script:LastGateBody.Keys | Should -Not -Contain 'selectedTenants'
+    }
+}
