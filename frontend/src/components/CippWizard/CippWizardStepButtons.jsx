@@ -52,7 +52,8 @@ export const CippWizardStepButtons = (props) => {
       }
     });
     onSubmit?.();
-    sendForm.mutate({ url: postUrl, data: newData });
+    const resolvedPostUrl = typeof postUrl === "function" ? postUrl(newData) : postUrl;
+    sendForm.mutate({ url: resolvedPostUrl, data: newData });
   };
 
   // Mobile-optimized button styles with proper touch targets (min 44px)

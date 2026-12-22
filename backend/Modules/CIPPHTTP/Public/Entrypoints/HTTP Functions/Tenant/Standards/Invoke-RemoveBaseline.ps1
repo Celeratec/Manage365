@@ -21,6 +21,42 @@ function Invoke-RemoveBaseline {
         $Entity = Get-CIPPAzDataTableEntity @Table -Filter "PartitionKey eq 'rollout' and RowKey eq '$SafeID'"
         if (-not $Entity) { throw "No baseline found with ID $ID." }
         $BaselineName = $Entity.templateName ?? $ID
+
+        # Deleting a baseline removes its rollout for every tenant it is assigned to. Scoped callers may
+        # only delete baselines whose assigned tenants are all in their list; an unassigned or AllTenants
+        # baseline needs an unrestricted (AllTenants) scope. Checked before anything is removed.
+        $AllowedTenants = Test-CIPPAccess -Request $Request -TenantList
+        if ($AllowedTenants -notcontains 'AllTenants') {
+            $Assigned = @()
+            if ($Entity.assignedTo) {
+                $Assigned = @(ConvertFrom-Json -InputObject $Entity.assignedTo -ErrorAction Stop)
+            }
+            $Denied = [System.Collections.Generic.List[string]]::new()
+            if ($Assigned.Count -eq 0) { $Denied.Add('unassigned (all tenants)') }
+            foreach ($Item in $Assigned) {
+                if ($Item.value -eq 'AllTenants') {
+                    $Denied.Add('All Tenants')
+                    continue
+                }
+                if ($Item.type -eq 'Group') {
+                    foreach ($TargetId in @(Expand-CIPPTenantGroups -TenantFilter @($Item)).addedFields.customerId) {
+                        if ($AllowedTenants -notcontains $TargetId) { $Denied.Add($Item.label ?? $Item.value) }
+                    }
+                    continue
+                }
+                $TargetId = $Item.addedFields.customerId ?? (Get-Tenants -TenantFilter $Item.value).customerId
+                if ($AllowedTenants -notcontains $TargetId) { $Denied.Add($Item.label ?? $Item.value) }
+            }
+            if ($Denied.Count -gt 0) {
+                $DeniedText = $Denied -join ', '
+                Write-LogMessage -headers $Request.Headers -API $APIName -message "Blocked baseline removal $BaselineName ($ID); caller is not permitted for: $DeniedText" -Sev 'Warning'
+                return ([HttpResponseContext]@{
+                        StatusCode = [HttpStatusCode]::Forbidden
+                        Body       = [pscustomobject]@{ Results = "Access to this baseline's tenants is not allowed: $DeniedText" }
+                    })
+            }
+        }
+
         Remove-CIPPAzDataTableEntity -Force @Table -Entity $Entity
 
         # The exploded delta rows and rollout state for this baseline go with it.

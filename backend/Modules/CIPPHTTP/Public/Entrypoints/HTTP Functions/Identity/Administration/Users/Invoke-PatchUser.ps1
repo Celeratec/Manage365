@@ -29,9 +29,35 @@ function Invoke-PatchUser {
         $InvalidUsers = $Users | Where-Object {
             [string]::IsNullOrWhiteSpace($_.id) -or [string]::IsNullOrWhiteSpace($_.tenantFilter)
         }
+        # The id is pasted into the batch URL; a path segment would retarget the PATCH (e.g. to authentication methods).
+        $UnsafeIdUsers = @($Users | Where-Object { "$($_.id)" -match '[/?#\\]|(\.\.)' })
+
+        # Same credential-write refusal as Set-CIPPUser / Set-CIPPResetPassword for JIT-template-capped callers.
+        $CredentialProperties = @('passwordProfile', 'passwordPolicies')
+        $CredentialWriteRefusal = $null
+        # Request bodies can arrive as Hashtables, whose keys PSObject.Properties does not list.
+        $UsersWithCredentialWrites = @($Users | Where-Object {
+                $PropertyNames = if ($_ -is [System.Collections.IDictionary]) { @($_.Keys) } else { @($_.PSObject.Properties.Name) }
+                @($PropertyNames | Where-Object { $CredentialProperties -contains $_ }).Count -gt 0
+            })
+        if ($UsersWithCredentialWrites.Count -gt 0) {
+            try {
+                Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password change'
+            } catch {
+                $CredentialWriteRefusal = $_.Exception.Message
+            }
+        }
+
         if ($InvalidUsers.Count -gt 0) {
             $HttpResponse.StatusCode = [HttpStatusCode]::BadRequest
             $HttpResponse.Body = @{'Results' = @('Failed to patch user(s). Some users are missing id or tenantFilter') }
+        } elseif ($UnsafeIdUsers.Count -gt 0) {
+            $HttpResponse.StatusCode = [HttpStatusCode]::BadRequest
+            $HttpResponse.Body = @{'Results' = @('Failed to patch user(s). User id must be an object id or user principal name') }
+        } elseif ($CredentialWriteRefusal) {
+            Write-LogMessage -headers $Headers -API $APIName -message "Blocked bulk user patch: $CredentialWriteRefusal" -Sev 'Alert'
+            $HttpResponse.StatusCode = [HttpStatusCode]::Forbidden
+            $HttpResponse.Body = @{'Results' = @("Failed to patch user(s). $CredentialWriteRefusal") }
         } else {
             # Group users by tenant filter
             $UsersByTenant = $Users | Group-Object -Property tenantFilter

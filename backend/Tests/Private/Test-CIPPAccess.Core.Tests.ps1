@@ -1,5 +1,6 @@
-# Characterization tests for Test-CIPPAccess. These encode CURRENT behavior exactly,
-# including quirks, so a later simplification pass is protected. The function is not changed.
+# Characterization tests for Test-CIPPAccess. These encode expected access behavior,
+# including remaining quirks. Bulk tenant keys (selectedTenants / tenants / tenant) are
+# in scope for the per-endpoint tenant check so they cannot bypass a scoped role.
 #
 # Harness mirrors the sibling Test-CIPPAccess.*.Tests.ps1 files: dot-source the function,
 # stub the external surface, pre-seed the runspace caches ($script:CIPPFunctionPermissions,
@@ -412,27 +413,27 @@ Describe 'Test-CIPPAccess per-endpoint custom-role evaluation' {
             Should -Throw -ExpectedMessage '*required permission: Identity.User.ReadWrite*'
     }
 
-    It 'permission granted, tenant not allowed, Functionality AnyTenant -> $true' {
+    It 'permission granted, tenant not allowed, Functionality AnyTenant + Query.tenantFilter -> tenant error' {
+        # Query.tenantFilter is a named target for AnyTenant force-scope (Custom tests, etc.).
         $script:CIPPFunctionPermissions = @{ 'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'AnyTenant' } }
         Mock -CommandName Get-Tenants -MockWith { @($script:Tenant1, $script:Tenant2) }
         Mock -CommandName Expand-CIPPTenantGroups -MockWith { @() }
         Mock -CommandName Get-CIPPRolePermissions -MockWith {
             [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
         }
-        Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'tenant-2' }) | Should -BeTrue
+        { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'tenant-2' }) } |
+            Should -Throw -ExpectedMessage "Your roles don't include *"
     }
 
-    It 'UNRESOLVED tenantFilter, Functionality AnyTenant -> $true' {
-        # Constraint: the unresolved-filter deny must never reach AnyTenant endpoints —
-        # the AnyTenant exemption is evaluated after the tenant-scope result, so a
-        # filter that maps to no known tenant still passes here (and only here).
+    It 'UNRESOLVED tenantFilter, Functionality AnyTenant + Query.tenantFilter -> tenant error' {
         $script:CIPPFunctionPermissions = @{ 'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'AnyTenant' } }
         Mock -CommandName Get-Tenants -MockWith { @($script:Tenant1, $script:Tenant2) }
         Mock -CommandName Expand-CIPPTenantGroups -MockWith { @() }
         Mock -CommandName Get-CIPPRolePermissions -MockWith {
             [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
         }
-        Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'ffffffff-ffff-ffff-ffff-ffffffffffff' }) | Should -BeTrue
+        { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'ffffffff-ffff-ffff-ffff-ffffffffffff' }) } |
+            Should -Throw -ExpectedMessage "Your roles don't include *"
     }
 
     It 'permission granted, tenant not allowed, no AnyTenant -> tenant error' {
@@ -491,6 +492,41 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
                 [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
             }
             Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1')) | Should -BeTrue
+        }
+    }
+
+    Context 'duplicate and multi-post tenant keys' {
+        BeforeEach {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+        }
+
+        It 'DENIES a body that names tenantFilter twice under different casing' {
+            $Body = [hashtable]::new([StringComparer]::Ordinal)
+            $Body['tenantFilter'] = 'tenant-1'
+            $Body['TenantFilter'] = 'tenant-2'
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = $Body
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+
+        It 'DENIES a raw JSON body with case-variant tenant keys even if the parsed body collapsed them' {
+            $Request = New-UserRequest -UserRoles @('roleT1') -Body @{ tenantFilter = 'tenant-1' }
+            $Request | Add-Member -NotePropertyName RawBody -NotePropertyValue '{"tenantFilter":"tenant-1","TENANTFILTER":"tenant-2"}'
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage '*more than once*'
+        }
+
+        It 'DENIES a multi-post array body when any element names an out-of-scope tenant' {
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = @(@{ tenantFilter = 'tenant-1' }, @{ tenantFilter = 'tenant-2' })
+            { Test-CIPPAccess -Request $Request } | Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'ALLOWS a multi-post array body when every element is in scope' {
+            $Request = New-UserRequest -UserRoles @('roleT1')
+            $Request.Body = @(@{ tenantFilter = 'tenant-1' }, @{ TenantFilter = 't1.example.com' })
+            Test-CIPPAccess -Request $Request | Should -BeTrue
         }
     }
 
@@ -585,6 +621,187 @@ Describe 'Test-CIPPAccess tenant-filter permutations' {
             $Body = @{ tenantFilter = [pscustomobject]@{ type = 'Tenant'; value = 'tenant-2'; label = 'T2' } }
             # Query names the allowed tenant, Body the denied one; an endpoint acting on the body must not get through.
             { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantFilter = 'tenant-1' } -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.selectedTenants naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ selectedTenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.assignedTenants naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.assignedTenants naming AllTenants without an AllTenants grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-1'; label = 'T1' }, [pscustomobject]@{ value = 'AllTenants'; label = 'All'; type = 'Tenant' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't allow this on all tenants*"
+        }
+
+        It 'ALLOWS Body.assignedTenants naming AllTenants with an AllTenants grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleAll'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('AllTenants'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'AllTenants'; label = 'All'; type = 'Tenant' }) }
+            Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleAll') -Body $Body) | Should -BeTrue
+        }
+
+        It 'DENIES a Body.assignedTenants group selector the role does not grant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'group-x'; label = 'Everyone'; type = 'Group' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.assignedTenants naming an out-of-scope tenant on AnyTenant endpoints' {
+            $Saved = $script:CIPPFunctionPermissions
+            try {
+                $script:CIPPFunctionPermissions = @{
+                    'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+                }
+                Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                    [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+                }
+                $Body = @{ assignedTenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+                { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                    Should -Throw -ExpectedMessage "Your roles don't include *"
+            } finally {
+                $script:CIPPFunctionPermissions = $Saved
+            }
+        }
+
+        It 'does not read tenants from Body.assignments (Intune / PIM assignment objects)' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{
+                tenantFilter = 'tenant-1'
+                assignments  = @([pscustomobject]@{ id = 'assign-1'; target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'g-1' } })
+            }
+            Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) | Should -BeTrue
+        }
+
+        It 'DENIES Body.tenants naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ tenants = @([pscustomobject]@{ value = 'tenant-2'; label = 'T2' }) }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.tenant naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ tenant = 'tenant-2' }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'ALLOWS Body.selectedTenants when every entry is in scope' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ selectedTenants = @([pscustomobject]@{ value = 'tenant-1'; label = 'T1' }) }
+            Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) | Should -BeTrue
+        }
+
+        It 'DENIES selectedTenants when customerId is in scope but defaultDomainName is not' {
+            # Bulk deploy handlers authorize on customerId then act on defaultDomainName of the
+            # same entry — both ids must be in the caller's scope.
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{
+                selectedTenants = @(
+                    [pscustomobject]@{
+                        customerId        = 'tenant-1'
+                        defaultDomainName = 't2.example.com'
+                        label             = 'spoof'
+                    }
+                )
+            }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Body.selectedTenants on AnyTenant endpoints (bulk deploy family)' {
+            $script:CIPPFunctionPermissions = @{
+                'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+            }
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{
+                selectedTenants = @(
+                    [pscustomobject]@{
+                        customerId        = 'tenant-1'
+                        defaultDomainName = 't2.example.com'
+                        label             = 'spoof'
+                    }
+                )
+            }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Query.tenant naming an out-of-scope tenant on AnyTenant endpoints' {
+            $script:CIPPFunctionPermissions = @{
+                'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+            }
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenant = 'tenant-2' }) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES Query.tenantId naming an out-of-scope tenant on AnyTenant endpoints' {
+            $script:CIPPFunctionPermissions = @{
+                'Invoke-ExecResetPass' = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+            }
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Query @{ tenantId = 'tenant-2' }) } |
+                Should -Throw -ExpectedMessage "Your roles don't include *"
+        }
+
+        It 'DENIES a partner-scope AnyTenant endpoint (ExecOnboardTenant) when a decoy in-scope tenant is named' {
+            $script:CIPPFunctionPermissions = @{
+                'Invoke-ExecResetPass'     = @{ Role = 'Identity.User.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+                'Invoke-ExecOnboardTenant' = @{ Role = 'Tenant.Administration.ReadWrite'; Functionality = 'Entrypoint,AnyTenant' }
+            }
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Tenant.Administration.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ id = 'relationship-of-another-customer'; tenantFilter = 'tenant-1' }
+            { Test-CIPPAccess -Request (New-UserRequest -CIPPEndpoint 'ExecOnboardTenant' -UserRoles @('roleT1') -Body $Body) } |
+                Should -Throw -ExpectedMessage "Your roles don't allow this on all tenants*"
+        }
+
+        It 'DENIES Body.customerId / defaultDomainName naming an out-of-scope tenant' {
+            Mock -CommandName Get-CIPPRolePermissions -MockWith {
+                [pscustomobject]@{ Role = 'roleT1'; Permissions = @('Identity.User.ReadWrite'); AllowedTenants = @('tenant-1'); BlockedTenants = @(); BlockedEndpoints = @() }
+            }
+            $Body = @{ customerId = 'tenant-1'; defaultDomainName = 't2.example.com' }
+            { Test-CIPPAccess -Request (New-UserRequest -UserRoles @('roleT1') -Body $Body) } |
                 Should -Throw -ExpectedMessage "Your roles don't include *"
         }
     }

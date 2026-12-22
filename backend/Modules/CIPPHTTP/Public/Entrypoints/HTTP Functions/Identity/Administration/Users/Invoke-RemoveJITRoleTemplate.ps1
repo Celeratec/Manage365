@@ -3,7 +3,7 @@ function Invoke-RemoveJITRoleTemplate {
     .FUNCTIONALITY
         Entrypoint
     .ROLE
-        Identity.Role.ReadWrite
+        CIPP.SuperAdmin.ReadWrite
     .DESCRIPTION
         Deletes a JIT Role Template.
     #>

@@ -37,6 +37,26 @@ function Add-CIPPScheduledTask {
             try {
                 $Filter = "PartitionKey eq 'ScheduledTask' and RowKey eq '$($RowKey)'"
                 $ExistingTask = (Get-CIPPAzDataTableEntity @Table -Filter $Filter)
+                # Stored Headers are the task author's identity, which credential/JIT gates authorise.
+                # Whoever re-runs the task must be checked as themselves: re-stamp the live caller's
+                # headers (and creating principal), or refuse a re-run that carries no caller identity.
+                if (-not [string]::IsNullOrWhiteSpace($ExistingTask.Parameters)) {
+                    $StoredParameters = $ExistingTask.Parameters | ConvertFrom-Json -AsHashtable
+                    $StoredHeaderKeys = @($StoredParameters.Keys | Where-Object { $_ -eq 'Headers' })
+                    if ($StoredHeaderKeys.Count -gt 0) {
+                        $LiveHeaders = if ($Headers) { $Headers | Select-Object -Property 'x-forwarded-for', 'x-ms-client-principal', 'x-ms-client-principal-idp', 'x-ms-client-principal-name' }
+                        $LiveHash = Get-CIPPHeaderPrincipalHash -Headers $LiveHeaders
+                        if (-not $LiveHash) {
+                            throw 'this task runs as a CIPP user and can only be re-run with caller identity.'
+                        }
+                        if ($LiveHash -ne $ExistingTask.CreatingPrincipalHash) {
+                            foreach ($Key in $StoredHeaderKeys) { $StoredParameters.Remove($Key) }
+                            $StoredParameters['Headers'] = $LiveHeaders
+                            $ExistingTask.Parameters = [string]($StoredParameters | ConvertTo-Json -Depth 10 -Compress)
+                            $ExistingTask | Add-Member -NotePropertyName 'CreatingPrincipalHash' -NotePropertyValue ([string]$LiveHash) -Force
+                        }
+                    }
+                }
                 $Now = [int64](([datetime]::UtcNow) - (Get-Date '1/1/1970')).TotalSeconds
                 $DueSlot = Get-CIPPScheduledTaskNextRun -Recurrence $ExistingTask.Recurrence -ScheduledTime $ExistingTask.ScheduledTime -Due
                 $ExistingTask.ScheduledTime = [string]($DueSlot -gt 0 ? $DueSlot : $Now)
@@ -82,7 +102,8 @@ function Add-CIPPScheduledTask {
                 return "Error - The command '$RequestedCommand' is not permitted to run as a scheduled task."
             }
 
-            if ($RequestedCommand -in (Get-CIPPSchedulerBlockedCommands)) {
+            # CIPPActivityTriggers Push-* entrypoints route their own tenant from an Item bag.
+            if ($RequestedCommand -in (Get-CIPPSchedulerBlockedCommands) -or ($Command.ModuleName -eq 'CIPPActivityTriggers' -and $Command.Name -like 'Push-*')) {
                 Write-LogMessage -headers $Headers -API 'ScheduledTask' -message "Blocked attempt to schedule restricted command: $RequestedCommand" -Sev 'Warning'
                 return "Error - The command '$RequestedCommand' is not permitted to run as a scheduled task."
             }
@@ -139,8 +160,10 @@ function Add-CIPPScheduledTask {
                 }
             }
 
+            $CreatingPrincipalHash = $null
             if ($Headers) {
                 $Parameters.Headers = $Headers | Select-Object -Property 'x-forwarded-for', 'x-ms-client-principal', 'x-ms-client-principal-idp', 'x-ms-client-principal-name'
+                $CreatingPrincipalHash = Get-CIPPHeaderPrincipalHash -Headers $Parameters.Headers
             }
 
             $AdditionalProperties = [System.Collections.Hashtable]@{}
@@ -261,6 +284,12 @@ function Add-CIPPScheduledTask {
 
             if ($task.Tag) {
                 $entity['Tag'] = [string]$task.Tag
+            }
+
+            # Only stamped from live request headers, never from task input; commands that act on the
+            # replayed Headers (Set-CIPPUserJITAdmin) refuse tasks where the two do not match.
+            if ($CreatingPrincipalHash) {
+                $entity['CreatingPrincipalHash'] = [string]$CreatingPrincipalHash
             }
 
             if ($Task.RowKey) {

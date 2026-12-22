@@ -77,11 +77,13 @@ function Import-CIPPBaselineTemplate {
         }
     }
 
+    # The repository file is untrusted input and the import endpoint authorizes no tenants, so an
+    # import always lands on the non-runnable placeholder whatever assignment the file carries.
     $Payload = [PSCustomObject]@{
         GUID            = $(if ($Existing) { $Existing.RowKey } else { $null })
         templateName    = "$($Baseline.templateName)"
         description     = "$($Baseline.description)"
-        assignedTenants = @($Baseline.assignedTenants)
+        assignedTenants = @([PSCustomObject]@{ label = 'Exported Template'; value = 'Exported Template'; type = 'Tenant' })
         excludedTenants = @()
         alertEmails     = ''
         alertWebhookUrl = ''

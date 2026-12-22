@@ -8,10 +8,13 @@ function Set-CIPPResetPassword {
         $APIName = 'Reset Password',
         $Headers,
         [bool]$forceChangePasswordNextSignIn = $true,
-        [string]$Password
+        [string]$Password,
+        [switch]$AllowAlertEngine
     )
 
     try {
+        Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'Password reset' -AllowAlertEngine:$AllowAlertEngine
+
         if (-not $Password) {
             $Password = New-passwordString
         }

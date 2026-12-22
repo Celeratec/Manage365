@@ -202,7 +202,11 @@ const OnboardingWizardPage = ({ mode, samAppPresent, completionButton }) => {
       backButton={false}
       steps={steps}
       wizardTitle="Setup Wizard"
-      postUrl="/api/ExecCombinedSetup"
+      postUrl={(values) =>
+        values?.selectedOption === 'Manual'
+          ? '/api/ExecCombinedSetupManual'
+          : '/api/ExecCombinedSetup'
+      }
       completionButton={completionButton}
       initialState={
         hasDeepLinkedOption

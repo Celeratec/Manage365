@@ -912,9 +912,6 @@
           },
           "403": {
             "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
           }
         },
         "security": [
@@ -4974,7 +4971,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/AddMSPApp": {
@@ -10333,7 +10330,7 @@
                     "description": "Only process sendCopies if it was explicitly sent"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/LabelValue"
                   },
                   "tenantId": {
                     "type": "string"
@@ -10816,7 +10813,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/EditMalwareFilter": {
@@ -13473,7 +13470,8 @@
                     "type": "string"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Privileged groups (role-assignable or AccessRoleGroups) — same gate as Add-CIPPGroupMember."
                   },
                   "usageLocation": {
                     "$ref": "#/components/schemas/LabelValue"
@@ -18247,9 +18245,6 @@
           },
           "403": {
             "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
           }
         },
         "security": [
@@ -20932,13 +20927,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "applicationId": {
-                    "type": "string"
-                  },
-                  "ApplicationSecret": {
-                    "type": "string",
-                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
-                  },
                   "baselineOption": {
                     "type": "string"
                   },
@@ -20949,9 +20937,6 @@
                   "email": {
                     "type": "string"
                   },
-                  "RefreshToken": {
-                    "type": "string"
-                  },
                   "selectedBaselines": {
                     "type": "array",
                     "items": {
@@ -20960,9 +20945,6 @@
                     "description": "do a single download of the selected baselines."
                   },
                   "selectedOption": {
-                    "type": "string"
-                  },
-                  "tenantId": {
                     "type": "string"
                   },
                   "webhook": {
@@ -21009,6 +20991,78 @@
           }
         ],
         "x-cipp-role": "CIPP.AppSettings.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecCombinedSetupManual": {
+      "post": {
+        "summary": "ExecCombinedSetupManual",
+        "operationId": "ExecCombinedSetupManual",
+        "tags": [
+          "CIPP > Setup"
+        ],
+        "description": "Writes manually supplied CIPP-SAM credentials (tenant ID, application ID, application\nsecret, refresh token) to Key Vault (or the DevSecrets table in local Azurite mode).\nSplit out from ExecCombinedSetup so manual credential replacement requires SuperAdmin.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "applicationId": {
+                    "type": "string"
+                  },
+                  "ApplicationSecret": {
+                    "type": "string",
+                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
+                  },
+                  "RefreshToken": {
+                    "type": "string"
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "Results": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "severity": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite",
         "x-cipp-any-tenant": true
       }
     },
@@ -31579,7 +31633,7 @@
                     "items": {
                       "$ref": "#/components/schemas/LabelValue"
                     },
-                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here."
+                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here. Group membership elevation is refused for restricted callers — templates are role-id allow-lists and have no permitted-group set."
                   },
                   "ApprovalRequestId": {
                     "type": "string",
@@ -31595,16 +31649,18 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "ExpireAction": {
-                    "$ref": "#/components/schemas/LabelValue"
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/LabelValue"
+                      }
+                    ],
+                    "description": "Resolve ExpireAction once; approval rows and the expiry scheduled task must use the same value."
                   },
                   "FirstName": {
                     "type": "string"
                   },
                   "GroupMemberships": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/LabelValue"
-                    }
+                    "$ref": "#/components/schemas/LabelValue"
                   },
                   "LastName": {
                     "type": "string"
@@ -31628,14 +31684,18 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "userAction": {
-                    "type": "string"
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize userAction to a single string. An array such as [\"\"] makes both -ne 'create' and -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass."
                   },
                   "Username": {
                     "type": "string"
                   },
                   "UseTAP": {
-                    "type": "string",
-                    "description": "Region TAP creation"
+                    "type": "boolean",
+                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator. Destructive expiry actions (DeleteUser/DisableUser) also need the same gate — otherwise a capped operator can schedule account deletion without the role-template / approval check."
                   }
                 },
                 "required": [
@@ -41703,6 +41763,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -42078,12 +42141,11 @@
                 "type": "object",
                 "properties": {
                   "action": {
-                    "type": "string",
-                    "enum": [
-                      "Add",
-                      "AddTemporary",
-                      "Remove"
-                    ]
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize action to a single string. An array such as [\"Add\",\"Noop\"] makes `-in` false while `switch` still dispatches Add, which would skip the JIT gate below."
                   },
                   "displayName": {
                     "type": "string"
@@ -68645,6 +68707,10 @@
                         "type": "string",
                         "x-cipp-field-source": "storage"
                       },
+                      "ExpireAction": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
                       "GroupIds": {
                         "type": "string",
                         "x-cipp-field-source": "storage"
@@ -68712,7 +68778,6 @@
                         "x-cipp-field-source": "storage,backend,frontend"
                       },
                       "TargetUser": {
-                        "type": "string",
                         "x-cipp-field-source": "storage,backend,frontend"
                       },
                       "Tenant": {
@@ -87233,6 +87298,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -88054,7 +88122,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/RemoveOutboundSpamFilter": {
