@@ -27,6 +27,9 @@ function Get-CIPPCPVTenantState {
             $ServicePrincipalExists = $true
         }
     } catch {
+        # Only a genuine not-found means the principal is missing. Throttling, token and other
+        # Graph errors must surface so a transient failure is never reported as "missing".
+        if ("$($_.Exception.Message)" -notmatch '404|NotFound|Request_ResourceNotFound|does not exist') { throw }
         $ServicePrincipal = $null
         $ServicePrincipalExists = $false
     }
@@ -36,20 +39,13 @@ function Get-CIPPCPVTenantState {
 
     if ($ServicePrincipalExists) {
         $Defaults = Get-CippSamPermissions -NoDiff
-        $CurrentRoles = @()
-        try {
-            $CurrentRoles = @(New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals/$($ServicePrincipal.id)/appRoleAssignments" -tenantid $CustomerId -skipTokenCache $true -NoAuthCheck $true)
-        } catch {
-            $CurrentRoles = @()
-        }
+        # A failed lookup must fail the snapshot. Treating it as empty would report every
+        # permission as missing, or every resource principal as absent, after a transient error.
+        $CurrentRoles = @(New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals/$($ServicePrincipal.id)/appRoleAssignments" -tenantid $CustomerId -skipTokenCache $true -NoAuthCheck $true)
 
         $ServicePrincipalList = [System.Collections.Generic.List[object]]::new()
-        try {
-            $SpList = New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals?`$select=AppId,id,displayName&`$top=999" -skipTokenCache $true -tenantid $CustomerId -NoAuthCheck $true
-            foreach ($Sp in @($SpList)) { $ServicePrincipalList.Add($Sp) }
-        } catch {
-            # Missing resource SPs surface as missing roles below.
-        }
+        $SpList = New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals?`$select=AppId,id,displayName&`$top=999" -skipTokenCache $true -tenantid $CustomerId -NoAuthCheck $true
+        foreach ($Sp in @($SpList)) { $ServicePrincipalList.Add($Sp) }
 
         if ($Defaults.Permissions) {
             foreach ($AppId in @($Defaults.Permissions.PSObject.Properties.Name)) {
@@ -74,14 +70,12 @@ function Get-CIPPCPVTenantState {
             }
         }
 
+        # Directory roles are reported as an answer only when a query succeeds. If both fail, the
+        # error propagates instead of reporting an empty role list.
         try {
             $DirectoryRoles = @(New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals/$($ServicePrincipal.id)/memberOf/microsoft.graph.directoryRole?`$select=id,displayName,roleTemplateId" -tenantid $CustomerId -skipTokenCache $true -NoAuthCheck $true)
         } catch {
-            try {
-                $DirectoryRoles = @(New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals/$($ServicePrincipal.id)/memberOf/#microsoft.graph.directoryRole" -tenantid $CustomerId -skipTokenCache $true -NoAuthCheck $true)
-            } catch {
-                $DirectoryRoles = @()
-            }
+            $DirectoryRoles = @(New-GraphGETRequest -uri "https://graph.microsoft.com/beta/servicePrincipals/$($ServicePrincipal.id)/memberOf/#microsoft.graph.directoryRole" -tenantid $CustomerId -skipTokenCache $true -NoAuthCheck $true)
         }
     }
 

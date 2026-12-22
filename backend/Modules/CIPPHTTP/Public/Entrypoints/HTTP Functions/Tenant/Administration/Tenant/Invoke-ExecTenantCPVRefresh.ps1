@@ -43,7 +43,7 @@ function Invoke-ExecTenantCPVRefresh {
         if ($InBody -or $InQuery) {
             $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -DryRun $Gate.WhatIf -Result "Refused: $Name is not allowed on ExecTenantCPVRefresh."
             return [HttpResponseContext]@{
-                StatusCode = [HttpStatusCode]::Forbidden
+                StatusCode = [HttpStatusCode]::BadRequest
                 Body       = @{ Results = "Refused: $Name is not allowed on ExecTenantCPVRefresh. Service principal reset is prohibited."; Status = 'Failed'; AuditId = $AuditId }
             }
         }
@@ -168,11 +168,21 @@ function Invoke-ExecTenantCPVRefresh {
     Set-CIPPGuardedWriteCooldown -Endpoint $APIName -Tenant $CustomerId
 
     $Refresh = Invoke-CIPPCPVNoResetRefresh -CustomerId $CustomerId -DefaultDomainName $Tenant.defaultDomainName -DisplayName $Tenant.displayName -ConsentRow $Before.CpvTenantRow -ServicePrincipalMissing (-not [bool]$Before.ServicePrincipalExists) -Headers $Request.Headers
-    $After = Get-CIPPCPVTenantState -CustomerId $CustomerId
+
+    # The refresh has already been applied, so the audit record must be written even if the
+    # post-refresh read fails. Otherwise the change goes unaudited.
+    $After = $null
+    try {
+        $After = Get-CIPPCPVTenantState -CustomerId $CustomerId
+    } catch {
+        Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Tenant.defaultDomainName -message "Post-refresh state read failed for $($Tenant.displayName): $($_.Exception.Message)" -Sev 'Warning'
+    }
     $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $CustomerId -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $Request.Body -Before $Before -After $After -DryRun $false -Result $Refresh.Status
     Write-LogMessage -headers $Request.Headers -API $APIName -tenant $Tenant.defaultDomainName -message "CPV refresh for $($Tenant.displayName): $($Refresh.Status)." -Sev $(if ($Refresh.Status -eq 'Success') { 'Info' } else { 'Warning' })
 
-    $HttpStatus = if ($Refresh.Status -eq 'Success') { [HttpStatusCode]::OK } else { [HttpStatusCode]::OK }
+    # A refresh that did not succeed must not return 200: callers that read only the status
+    # code would treat a failed permissions refresh as a success.
+    $HttpStatus = if ($Refresh.Status -eq 'Success') { [HttpStatusCode]::OK } else { [HttpStatusCode]::InternalServerError }
     return [HttpResponseContext]@{
         StatusCode = $HttpStatus
         Body       = @{

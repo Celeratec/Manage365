@@ -45,13 +45,23 @@ function Invoke-CIPPCPVNoResetRefresh {
         }
 
         Write-Information "Updating application and delegated permissions for $CustomerId"
-        $AppResults = @(Add-CIPPApplicationPermission -RequiredResourceAccess 'CIPPDefaults' -ApplicationId $env:ApplicationID -tenantfilter $CustomerId)
-        $DelegatedResults = @(Add-CIPPDelegatedPermission -RequiredResourceAccess 'CIPPDefaults' -ApplicationId $env:ApplicationID -tenantfilter $CustomerId)
+        # Each step is isolated: a throw in one must not skip the others or the admin-role push.
+        try {
+            $AppResults = @(Add-CIPPApplicationPermission -RequiredResourceAccess 'CIPPDefaults' -ApplicationId $env:ApplicationID -tenantfilter $CustomerId)
+        } catch {
+            $AppResults = @("Failed to apply application permissions: $($_.Exception.Message)")
+        }
+        try {
+            $DelegatedResults = @(Add-CIPPDelegatedPermission -RequiredResourceAccess 'CIPPDefaults' -ApplicationId $env:ApplicationID -tenantfilter $CustomerId)
+        } catch {
+            $DelegatedResults = @("Failed to apply delegated permissions: $($_.Exception.Message)")
+        }
         foreach ($Item in (@($AppResults) + @($DelegatedResults))) {
             if ($null -ne $Item -and "$Item" -ne '') { $Results.Add("$Item") }
         }
 
-        $PermissionFailures = @($Results | Where-Object { $_ -match '^Failed to' })
+        # Matches the queue: service principal creation failures are not permission failures.
+        $PermissionFailures = @($Results | Where-Object { $_ -match '^Failed to' -and $_ -notmatch 'Failed to create service principal' })
         if ($PermissionFailures.Count -gt 0) {
             $Status = 'Failed'
             $FailureMessage = ($PermissionFailures -join '; ')
@@ -94,7 +104,12 @@ function Invoke-CIPPCPVNoResetRefresh {
         try {
             $null = Save-CIPPCPVTenantRow -CustomerId $CustomerId -Status $Status -FailureMessage $FailureMessage -ConsentRow $ConsentRow -ConsentAttempted $ConsentAttempted -Attempts $Attempts -ResetSP $ResetSP
         } catch {
+            # A refresh whose row was not saved must not report Success: the stored state is stale.
             Write-Information "Failed to persist cpvtenants row for $DisplayName`: $($_.Exception.Message)"
+            Write-LogMessage -tenant $DefaultDomainName -tenantId $CustomerId -message "Failed to persist cpvtenants row for $DisplayName - $($_.Exception.Message)" -Sev 'Error' -API 'ExecTenantCPVRefresh' -LogData (Get-CippException -Exception $_) -Headers $Headers
+            $Status = 'Failed'
+            $FailureMessage = if ($FailureMessage) { "$FailureMessage; Failed to persist cpvtenants row: $($_.Exception.Message)" } else { "Failed to persist cpvtenants row: $($_.Exception.Message)" }
+            $Results.Add("Failed to persist cpvtenants row: $($_.Exception.Message)")
         }
     }
 

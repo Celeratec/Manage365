@@ -81,10 +81,11 @@ function Push-UpdatePermissionsQueue {
                 $SamRoleError = Get-CippException -Exception $_
                 Write-Information "Failed to set CIPP-SAM admin roles for $($Item.displayName): $($_.Exception.Message)"
                 Write-LogMessage -tenant $Item.defaultDomainName -tenantId $Item.customerId -message "Failed to set CIPP-SAM admin roles for $($Item.displayName) - $($_.Exception.Message)" -Sev 'Warning' -API 'UpdatePermissionsQueue' -LogData $SamRoleError
-                if ($Status -eq 'Success') {
-                    $Status = 'Failed'
-                    $FailureMessage = "Set-CIPPSAMAdminRoles: $($_.Exception.Message)"
-                }
+                # Record the role failure even when the permission step already failed, so the
+                # saved LastError names every cause.
+                $SamFailure = "Set-CIPPSAMAdminRoles: $($_.Exception.Message)"
+                $Status = 'Failed'
+                $FailureMessage = if ($FailureMessage) { "$FailureMessage; $SamFailure" } else { $SamFailure }
             }
         }
     } catch {

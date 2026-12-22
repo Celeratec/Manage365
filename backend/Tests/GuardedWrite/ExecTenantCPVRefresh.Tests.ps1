@@ -160,6 +160,22 @@ Describe 'Invoke-CIPPCPVNoResetRefresh' {
         $script:Persisted.Status | Should -Be 'Failed'
     }
 
+    It 'does not count a service principal creation failure as a permission failure' {
+        Mock Add-CIPPApplicationPermission { @('Failed to create service principal for abc') }
+        $Result = Invoke-CIPPCPVNoResetRefresh -CustomerId $script:CustomerId -DefaultDomainName 'contoso.onmicrosoft.com' -DisplayName 'Contoso' -ConsentRow $null -ServicePrincipalMissing $false
+        $Result.Status | Should -Be 'Success'
+    }
+
+    It 'still pushes admin roles and records Failed when the application permission step throws' {
+        Mock Add-CIPPApplicationPermission { throw 'Graph unavailable' }
+        $Result = Invoke-CIPPCPVNoResetRefresh -CustomerId $script:CustomerId -DefaultDomainName 'contoso.onmicrosoft.com' -DisplayName 'Contoso' -ConsentRow $null -ServicePrincipalMissing $false
+        Should -Invoke Set-CIPPSAMAdminRoles -Times 1 -Exactly
+        Should -Invoke Add-CIPPDelegatedPermission -Times 1 -Exactly
+        $Result.Status | Should -Be 'Failed'
+        $Result.FailureMessage | Should -Match 'Failed to apply application permissions: Graph unavailable'
+        $script:Persisted.Status | Should -Be 'Failed'
+    }
+
     It 'never calls Set-CIPPCPVConsent with ResetSP true' {
         $null = Invoke-CIPPCPVNoResetRefresh -CustomerId $script:CustomerId -DefaultDomainName 'contoso.onmicrosoft.com' -DisplayName 'Contoso' -ConsentRow $null -ServicePrincipalMissing $true
         @($script:ConsentCalls | Where-Object { $_.ResetSP -eq $true }).Count | Should -Be 0
@@ -230,24 +246,28 @@ Describe 'Test-CIPPAccess for Tenant.CPV.ReadWrite with literal AllowedTenants' 
         { Test-CIPPAccess -Request (New-CpvAccessRequest -Roles @('cpv-t1') -Tenant 't1.example.com') } | Should -Not -Throw
     }
 
+    # Capture the denial rather than throwing a sentinel inside the try: a sentinel can satisfy
+    # the regex, so a request that wrongly succeeds would still pass. A null denial fails here.
     It 'denies a custom role when the tenant is outside AllowedTenants' {
+        $Denial = $null
         try {
             $null = Test-CIPPAccess -Request (New-CpvAccessRequest -Roles @('cpv-t1') -Tenant 't2.example.com')
-            throw 'expected access denial'
         } catch {
-            $_.Exception.Message | Should -Not -Match 'New-CpvAccessRequest'
-            $_.Exception.Message | Should -Match "don't include t2\.example\.com"
+            $Denial = $_.Exception.Message
         }
+        $Denial | Should -Not -BeNullOrEmpty
+        $Denial | Should -Match "don't include t2\.example\.com"
     }
 
     It 'denies editor because Tenant.CPV.ReadWrite is excluded' {
+        $Denial = $null
         try {
             $null = Test-CIPPAccess -Request (New-CpvAccessRequest -Roles @('editor') -Tenant 't1.example.com')
-            throw 'expected access denial'
         } catch {
-            $_.Exception.Message | Should -Not -Match 'New-CpvAccessRequest'
-            $_.Exception.Message | Should -Match 'permission|Access|allowed|role'
+            $Denial = $_.Exception.Message
         }
+        $Denial | Should -Not -BeNullOrEmpty
+        $Denial | Should -Match 'permission|Access|allowed|role'
     }
 
     It 'allows admin which is not excluded' {
