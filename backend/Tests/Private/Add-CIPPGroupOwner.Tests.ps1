@@ -19,6 +19,9 @@ BeforeAll {
     function Get-NormalizedError { param($message) $message }
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
     function Resolve-CIPPDirectoryId { param($Identity, $TenantFilter) }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @(); CanAssignDirectoryRoles = $true } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
 
     $ResolverPath = Get-ChildItem -Path (Join-Path $RepoRoot 'Modules') -Recurse -Filter 'Resolve-CippExoBulkResult.ps1' -File -ErrorAction SilentlyContinue |
         Select-Object -First 1 -ExpandProperty FullName

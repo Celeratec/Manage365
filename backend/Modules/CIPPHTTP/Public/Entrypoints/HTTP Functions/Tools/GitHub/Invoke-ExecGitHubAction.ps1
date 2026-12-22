@@ -56,7 +56,18 @@ function Invoke-ExecGitHubAction {
         }
         'ImportTemplate' {
             try {
-                $Results = Import-CommunityTemplate @SplatParams
+                # The template body comes from the caller, not a repository, so it cannot claim
+                # ownership of an existing repository-sourced row. ExecCommunityRepo derives Source
+                # from the repository it fetched the file from. Allow-list instead of removing keys:
+                # the splat table is case-sensitive while parameter binding is not, so 'SOURCE'
+                # would survive a Remove('Source'). SHA/Force/Path are repository metadata too.
+                $ImportParams = @{}
+                foreach ($Key in @($SplatParams.Keys)) {
+                    if ($Key -in @('Template', 'MigrationTable', 'LocationData')) {
+                        $ImportParams[$Key] = $SplatParams[$Key]
+                    }
+                }
+                $Results = Import-CommunityTemplate @ImportParams
                 $ResultText = if ($Results -is [string]) { $Results } elseif ($Results.resultText) { $Results.resultText } else { 'Template imported' }
                 Write-LogMessage -headers $Headers -API $APIName -tenant 'Global' -message $ResultText -Sev 'Info'
             } catch {

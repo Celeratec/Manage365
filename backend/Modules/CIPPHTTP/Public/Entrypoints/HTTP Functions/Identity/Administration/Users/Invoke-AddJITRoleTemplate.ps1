@@ -3,7 +3,7 @@ function Invoke-AddJITRoleTemplate {
     .FUNCTIONALITY
         Entrypoint
     .ROLE
-        Identity.Role.ReadWrite
+        CIPP.SuperAdmin.ReadWrite
     .DESCRIPTION
         Creates a JIT Role Template - a named allow-list of directory roles that can be assigned to a
         CIPP custom role to restrict which roles that role's members may grant via JIT Admin.

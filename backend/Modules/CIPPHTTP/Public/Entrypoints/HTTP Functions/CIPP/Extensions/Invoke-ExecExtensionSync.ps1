@@ -89,37 +89,10 @@ Function Invoke-ExecExtensionSync {
                 Write-LogMessage -API 'NinjaOneSync' -tenant 'none' -message "Could not start NinjaOne Sync $($_.Exception.Message)" -sev Error
             }
         }
-        'Hudu' {
-            try {
-                if ($Request.Query.TenantID) {
-                    $CIPPMapping = Get-CIPPTable -TableName CippMapping
-                    $Filter = "PartitionKey eq 'HuduMapping'"
-                    $Mapping = Get-CIPPAzDataTableEntity @CIPPMapping -Filter $Filter | Where-Object { $_.RowKey -eq $Request.Query.TenantID -and $Null -ne $_.IntegrationId -and $_.IntegrationId -ne '' }
-                    $Tenant = Get-Tenants -IncludeErrors | Where-Object { $_.customerId -eq $Request.Query.TenantID }
-
-                    if (($Mapping | Measure-Object).count -eq 1 -and $Tenant) {
-                        # Queue the sync function for immediate execution
-                        $null = Add-CippQueueMessage -Cmdlet 'Push-CippExtensionData' -Parameters @{
-                            TenantFilter = $Tenant.defaultDomainName
-                            Extension    = 'Hudu'
-                        }
-                        Write-LogMessage -API 'HuduSync' -tenant $Tenant.defaultDomainName -message "On-demand Hudu Synchronization queued for $($Mapping.IntegrationName)" -Sev 'Info' -Headers $Request.Headers
-                        $Results = [pscustomobject]@{'Results' = "Hudu Synchronization Queued for $($Mapping.IntegrationName)" }
-                    } else {
-                        $StatusCode = [HttpStatusCode]::NotFound
-                        $Results = [pscustomobject]@{'Results' = 'Tenant was not found.' }
-                    }
-                } else {
-                    Register-CIPPExtensionScheduledTasks -Reschedule -Extensions 'Hudu'
-                    $Results = [pscustomobject]@{'Results' = 'Extension sync tasks have been rescheduled and will start within 15 minutes' }
-                }
-            } catch {
-                $StatusCode = [HttpStatusCode]::InternalServerError
-                $Results = [pscustomobject]@{'Results' = "Could not start Hudu Sync: $($_.Exception.Message)" }
-                Write-LogMessage -API 'HuduSync' -tenant 'none' -message "Could not start Hudu Sync $($_.Exception.Message)" -sev Error
-            }
+        default {
+            $StatusCode = [HttpStatusCode]::BadRequest
+            $Results = [pscustomobject]@{'Results' = "Extension '$($Request.Query.Extension)' does not support sync; nothing was queued." }
         }
-
     }
 
 

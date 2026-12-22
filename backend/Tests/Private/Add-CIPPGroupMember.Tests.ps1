@@ -25,6 +25,11 @@ BeforeAll {
     function Get-NormalizedError { param($message) $message }
     function Get-CippException { param($Exception) @{ NormalizedError = "$Exception" } }
     function Resolve-CIPPDirectoryId { param($Identity, $TenantFilter) }
+    function Get-CIPPJITAdminAllowedRoles { param($Headers) [pscustomobject]@{ Resolved = $true; Restricted = $false; AllowedRoleIds = @() } }
+    function Get-CIPPJITAdminApprovalRequirement { param($Roles, $TenantFilter, [switch]$GroupOrTapElevation) $null }
+    function Get-CippTable { param($TableName) @{ Name = $TableName } }
+    function Get-CIPPAzDataTableEntity { param($Table, $Filter) @() }
+    function Test-CIPPGroupMembershipElevationTarget { param($GroupId, $TenantFilter) $false }
 
     # Real helper, not a stub: correlating Exchange bulk results back to operations is the thing
     # these tests are checking, so it has to be the production implementation.
@@ -368,6 +373,7 @@ Describe 'Add-CIPPGroupMember' {
 
             $null = Add-CIPPGroupMember -GroupType 'Security' -GroupId 'group-guid' -Member @('sseck@contoso.com') -TenantFilter 'contoso.com'
 
+            # Get-CIPPGroupType reads the group; the privileged-membership gate is stubbed in BeforeAll.
             Should -Invoke New-GraphGetRequest -Times 1 -Exactly -ParameterFilter {
                 $uri -like '*groups/group-guid*'
             }

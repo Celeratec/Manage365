@@ -22,6 +22,38 @@ function Import-CommunityTemplate {
             Write-Host "This is going to be a direct write to table, it's a CIPP template. We're writing $($Template.RowKey)"
             $Template = $Template | Select-Object * -ExcludeProperty Timestamp
 
+            # PartitionKey must be a single string from the community-import allow-list. Arrays
+            # and policy partitions (JIT/PIM/app-approval) are refused before any side-write.
+            $PartitionKey = $Template.PartitionKey
+            if ($PartitionKey -isnot [string] -or [string]::IsNullOrWhiteSpace($PartitionKey)) {
+                throw "Refusing to import: PartitionKey must be a single non-empty string."
+            }
+            $ImportablePartitions = @(
+                'StandardsTemplateV2'
+                'CATemplate'
+                'TransportTemplate'
+                'ExConnectorTemplate'
+                'GroupTemplate'
+                'AppTemplate'
+                'ContactTemplate'
+                'SharePointTemplate'
+                'AssignmentFilterTemplate'
+                'IntuneReusableSettingTemplate'
+                'IntuneTemplate'
+                'DlpCompliancePolicyTemplate'
+                'RetentionCompliancePolicyTemplate'
+                'SensitivityLabelTemplate'
+                'SensitiveInfoTypeTemplate'
+                'UserDefaultTemplate'
+                'ReportBuilderTemplate'
+                'BaselineTemplate'
+                'CustomTest'
+                'Other'
+            )
+            if ($PartitionKey -notin $ImportablePartitions) {
+                throw "Refusing to import PartitionKey '$PartitionKey': not on the community-import allow-list."
+            }
+
             # Support both objects and json string in repo (support pretty printed json in repo)
             if (Test-Json $Template.JSON -ErrorAction SilentlyContinue) {
                 $NewJSON = $Template.JSON | ConvertFrom-Json
@@ -29,10 +61,23 @@ function Import-CommunityTemplate {
                 $NewJSON = $Template.JSON
             }
 
-            # Check for existing object
-            $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$($Template.RowKey)' and PartitionKey eq '$($Template.PartitionKey)'" -ErrorAction SilentlyContinue
+            # Check for existing object — only update rows that already came from this community
+            # source. A caller-chosen RowKey must not overwrite a locally authored / deployed row.
+            if ($Template.RowKey -isnot [string] -or [string]::IsNullOrWhiteSpace($Template.RowKey)) {
+                throw 'Refusing to import: RowKey must be a single non-empty string.'
+            }
+            $SafeRowKey = ConvertTo-CIPPODataFilterValue -Value $Template.RowKey -Type String
+            $SafePartitionKey = ConvertTo-CIPPODataFilterValue -Value $PartitionKey -Type String
+            $Existing = Get-CIPPAzDataTableEntity @Table -Filter "RowKey eq '$SafeRowKey' and PartitionKey eq '$SafePartitionKey'" -ErrorAction SilentlyContinue
 
             if ($Existing) {
+                # Ownership is the Source stamped on the stored row by an earlier repository import.
+                # Rows without one were authored in CIPP (or predate source tracking) and are never
+                # overwritten, and a blank Source from the caller can never claim a row.
+                if ([string]::IsNullOrWhiteSpace($Source) -or [string]::IsNullOrWhiteSpace($Existing.Source) -or $Existing.Source -ne $Source) {
+                    $Owner = if ([string]::IsNullOrWhiteSpace($Existing.Source)) { 'no repository source (authored in CIPP)' } else { "source '$($Existing.Source)'" }
+                    throw "Refusing to import: RowKey '$($Template.RowKey)' already exists and is owned by $Owner, not '$Source'."
+                }
                 # This write is a full replace keyed on RowKey, so an unchanged repo file would
                 # silently revert edits made in CIPP. Only write when the SHA moved, or when -Force
                 # makes the overwrite explicit.
@@ -44,8 +89,10 @@ function Import-CommunityTemplate {
 
                 # Package membership is assigned in CIPP and never carried in the repo file, so the
                 # replace has to bring it across or the template drops out of its package.
-                if ($Existing.Package -and -not $Template.Package) {
+                if ($Existing.Package) {
                     $Template | Add-Member -MemberType NoteProperty -Name Package -Value $Existing.Package -Force
+                } else {
+                    $Template.PSObject.Properties.Remove('Package')
                 }
 
                 if ($Existing.PartitionKey -eq 'StandardsTemplateV2') {
@@ -55,11 +102,19 @@ function Import-CommunityTemplate {
                     } else {
                         $ExistingJSON = $Existing.JSON
                     }
-                    # Extract existing tenantFilter and excludedTenants
-                    $tenantFilter = $ExistingJSON.tenantFilter
-                    $excludedTenants = $ExistingJSON.excludedTenants
-                    $NewJSON.tenantFilter = $tenantFilter
-                    $NewJSON.excludedTenants = $excludedTenants
+                    # Keep the tenant selection that operators already configured in CIPP — never
+                    # adopt a caller-/repo-supplied tenantFilter that would deploy to every customer.
+                    $NewJSON.tenantFilter = $ExistingJSON.tenantFilter
+                    $NewJSON.excludedTenants = $ExistingJSON.excludedTenants
+                }
+            } else {
+                # New community row: mint a fresh key and clear package/tenant selection so the
+                # import cannot attach to a standards package or deploy on import.
+                $Template | Add-Member -MemberType NoteProperty -Name RowKey -Value ([guid]::NewGuid().ToString()) -Force
+                $Template.PSObject.Properties.Remove('Package')
+                if ($PartitionKey -eq 'StandardsTemplateV2') {
+                    $NewJSON | Add-Member -NotePropertyName tenantFilter -NotePropertyValue @() -Force
+                    $NewJSON | Add-Member -NotePropertyName excludedTenants -NotePropertyValue @() -Force
                 }
             }
 
@@ -117,7 +172,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.Displayname -eq $Template.displayName -and $_.Source -eq $Source
+                            $ExistingJSON.Displayname -eq $Template.displayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }
@@ -205,7 +260,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.displayName -eq $Template.displayName -and $_.Source -eq $Source
+                            $ExistingJSON.displayName -eq $Template.displayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }
@@ -289,7 +344,7 @@ function Import-CommunityTemplate {
                             } else {
                                 $_.JSON
                             }
-                            $ExistingJSON.Displayname -eq $DisplayName -and $_.Source -eq $Source
+                            $ExistingJSON.Displayname -eq $DisplayName -and -not [string]::IsNullOrWhiteSpace($Source) -and $_.Source -eq $Source
                         } catch {
                             $false
                         }

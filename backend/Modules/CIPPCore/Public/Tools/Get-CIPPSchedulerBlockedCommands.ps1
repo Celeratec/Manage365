@@ -132,5 +132,27 @@ function Get-CIPPSchedulerBlockedCommands {
         'Set-CippQueueTask'
         'Update-CippQueueEntry'
         'Add-CIPPScheduledTask'
+
+        # Scheduler engine - a nested Item would supply its own task id, tenant and caller Headers,
+        # sidestepping the outer task's tenant coercion and creating-principal check
+        'Push-ExecScheduledCommand'
+        'Start-UserTasksOrchestrator'
+        # Re-enters the orchestrator and runs blocked commands in any tenant.
+        'Start-CIPPOrchestrator'
+        # Reaches the internal 'Alert Engine' exemption, which skips the JIT credential-write gate.
+        'Invoke-CippWebhookProcessing'
+
+        # Activity-trigger entrypoints outside CIPPActivityTriggers - they read their tenant from an Item
+        # bag rather than a tenant parameter, so the executor's tenant coercion never applies to them.
+        # Every CIPPActivityTriggers Push-* entrypoint is refused by module, and any command declaring
+        # -Item is refused by the executor.
+        'Push-AuditLogDownloadV2'
+        'Push-AuditLogProcessingBatchV2'
+        'Push-AuditLogSearchCreationV2'
+        'Push-AuditLogTenantProcessV2'
+        'Push-GraphDeltaQuery'
+        'Push-NinjaOneQueue'
+        'Push-NinjaOneUserDocChunk'
+        'Push-NinjaOneUserDocFinish'
     )
 }

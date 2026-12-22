@@ -26,6 +26,15 @@ function Invoke-AddBaseline {
 
         $User = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
 
+        # The caller must cover every tenant the save assigns and, when it rewrites an existing
+        # baseline, every tenant that baseline already runs against.
+        $AssignmentTargets = [System.Collections.Generic.List[object]]::new()
+        foreach ($Assigned in @($Request.Body.assignedTenants)) { if ($null -ne $Assigned) { $AssignmentTargets.Add($Assigned) } }
+        if ($Request.Body.GUID) {
+            foreach ($Existing in @(Get-CIPPBaselineAssignmentTargets -GUID "$($Request.Body.GUID)")) { $AssignmentTargets.Add($Existing) }
+        }
+        Assert-CippTenantAccess -Request $Request -TenantFilter @($AssignmentTargets)
+
         # A synced baseline saved with no GitHub block is a local edit not yet in the repo -
         # flag it now. When a GitHub block is sent, leave the flag alone here; it is cleared
         # after the push succeeds below, so a failed push leaves it true.
@@ -65,7 +74,7 @@ function Invoke-AddBaseline {
     } catch {
         Write-LogMessage -headers $Request.Headers -API $APIName -message "Failed to save baseline: $($_.Exception.Message)" -Sev 'Error'
         $Results = [pscustomobject]@{ Results = "Failed to save baseline: $($_.Exception.Message)" }
-        $StatusCode = [HttpStatusCode]::InternalServerError
+        $StatusCode = Get-CippErrorStatusCode -ErrorRecord $_
     }
 
     return ([HttpResponseContext]@{

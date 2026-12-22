@@ -33,8 +33,12 @@ function Remove-CIPPUserMFA {
         [Parameter(Mandatory = $false)]
         $Headers,
         [Parameter(Mandatory = $false)]
-        $APIName = 'Remove MFA Methods'
+        $APIName = 'Remove MFA Methods',
+        [Parameter(Mandatory = $false)]
+        [switch]$AllowAlertEngine
     )
+
+    Assert-CIPPJITCredentialWriteAllowed -Headers $Headers -Action 'MFA reset' -AllowAlertEngine:$AllowAlertEngine
 
     # Guest UPNs contain '#EXT#'; unencoded, the '#' starts a URI fragment and truncates the Graph path.
     $EncodedUser = [System.Uri]::EscapeDataString($UserPrincipalName)

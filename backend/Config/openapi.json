@@ -912,9 +912,6 @@
           },
           "403": {
             "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
           }
         },
         "security": [
@@ -4974,7 +4971,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/AddMSPApp": {
@@ -10333,7 +10330,7 @@
                     "description": "Only process sendCopies if it was explicitly sent"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/LabelValue"
                   },
                   "tenantId": {
                     "type": "string"
@@ -10816,7 +10813,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/EditMalwareFilter": {
@@ -13473,7 +13470,8 @@
                     "type": "string"
                   },
                   "tenantFilter": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Privileged groups (role-assignable or AccessRoleGroups) — same gate as Add-CIPPGroupMember."
                   },
                   "usageLocation": {
                     "$ref": "#/components/schemas/LabelValue"
@@ -18247,9 +18245,6 @@
           },
           "403": {
             "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
           }
         },
         "security": [
@@ -20932,13 +20927,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "applicationId": {
-                    "type": "string"
-                  },
-                  "ApplicationSecret": {
-                    "type": "string",
-                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
-                  },
                   "baselineOption": {
                     "type": "string"
                   },
@@ -20949,9 +20937,6 @@
                   "email": {
                     "type": "string"
                   },
-                  "RefreshToken": {
-                    "type": "string"
-                  },
                   "selectedBaselines": {
                     "type": "array",
                     "items": {
@@ -20960,9 +20945,6 @@
                     "description": "do a single download of the selected baselines."
                   },
                   "selectedOption": {
-                    "type": "string"
-                  },
-                  "tenantId": {
                     "type": "string"
                   },
                   "webhook": {
@@ -21009,6 +20991,78 @@
           }
         ],
         "x-cipp-role": "CIPP.AppSettings.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecCombinedSetupManual": {
+      "post": {
+        "summary": "ExecCombinedSetupManual",
+        "operationId": "ExecCombinedSetupManual",
+        "tags": [
+          "CIPP > Setup"
+        ],
+        "description": "Writes manually supplied CIPP-SAM credentials (tenant ID, application ID, application\nsecret, refresh token) to Key Vault (or the DevSecrets table in local Azurite mode).\nSplit out from ExecCombinedSetup so manual credential replacement requires SuperAdmin.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "applicationId": {
+                    "type": "string"
+                  },
+                  "ApplicationSecret": {
+                    "type": "string",
+                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
+                  },
+                  "RefreshToken": {
+                    "type": "string"
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "Results": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "severity": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite",
         "x-cipp-any-tenant": true
       }
     },
@@ -27198,9 +27252,6 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "Hudu",
-                "HuduFields",
                 "NinjaOne",
                 "NinjaOneFields"
               ]
@@ -27214,8 +27265,6 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "Hudu",
                 "NinjaOne"
               ]
             }
@@ -27227,24 +27276,10 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "HaloPSAFields",
-                "HaloPSARequestSources",
-                "Hudu",
-                "HuduFields",
                 "NinjaOne",
                 "NinjaOneFields",
                 "PWPushFields"
               ]
-            }
-          },
-          {
-            "name": "TicketType",
-            "in": "query",
-            "description": "Outcomes and priorities are scoped to a ticket type. The settings page sends the ticket type currently selected in the form so the lists follow the dropdown; without it both fall back to whatever ticket type was last saved. @() on each: PowerShell unrolls single-element output, so a ticket type with one outcome (or a lookup that answers with a single explanatory row) would otherwise serialise as a bare object and break callers that expect a list.",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -27259,6 +27294,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
@@ -27364,6 +27402,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -27409,7 +27450,6 @@
               "type": "string",
               "enum": [
                 "Gradient",
-                "Hudu",
                 "NinjaOne"
               ]
             }
@@ -27443,6 +27483,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -27471,7 +27514,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Gradient, NinjaOne, PWPush, Hudu, Sherweb, HIBP or GitHub.",
+        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: Gradient, NinjaOne, PWPush, Sherweb, HIBP or GitHub.",
         "parameters": [
           {
             "name": "extensionName",
@@ -27483,9 +27526,7 @@
                 "CIPP-API",
                 "GitHub",
                 "Gradient",
-                "HaloPSA",
                 "HIBP",
-                "Hudu",
                 "NinjaOne",
                 "PWPush",
                 "Sherweb"
@@ -27527,6 +27568,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
           },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
@@ -30593,60 +30637,6 @@
         "x-cipp-role": "Exchange.Group.ReadWrite"
       }
     },
-    "/api/ExecHaloPSATestTicket": {
-      "post": {
-        "summary": "Create a HaloPSA test ticket so admins can check the integration works without waiting\nfor a real alert to fire. Covers auth, tenant mapping, ticket type and default priority.\n\nCalls New-HaloPSATicket directly rather than going through Send-CIPPAlert, so the parts\nthat live in the alert pipeline - the [CIPP] title prefix and per-user ticket linking -\nare not exercised here.",
-        "operationId": "ExecHaloPSATestTicket",
-        "tags": [
-          "CIPP > Extensions"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {}
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
-                  "properties": {
-                    "Results": {
-                      "x-cipp-field-source": "backend"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "CIPP.Extension.ReadWrite",
-        "x-cipp-any-tenant": true
-      }
-    },
     "/api/ExecHideFromGAL": {
       "post": {
         "summary": "ExecHideFromGAL",
@@ -31579,7 +31569,7 @@
                     "items": {
                       "$ref": "#/components/schemas/LabelValue"
                     },
-                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here."
+                    "description": "Enforce the caller's allowed JIT roles (from the JIT Role Template on their custom role). Get-CIPPJITAdminAllowedRoles is authoritative and fails closed for restricted callers, so we trust its result rather than swallowing errors here. Group membership elevation is refused for restricted callers — templates are role-id allow-lists and have no permitted-group set."
                   },
                   "ApprovalRequestId": {
                     "type": "string",
@@ -31595,16 +31585,18 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "ExpireAction": {
-                    "$ref": "#/components/schemas/LabelValue"
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/LabelValue"
+                      }
+                    ],
+                    "description": "Resolve ExpireAction once; approval rows and the expiry scheduled task must use the same value."
                   },
                   "FirstName": {
                     "type": "string"
                   },
                   "GroupMemberships": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/LabelValue"
-                    }
+                    "$ref": "#/components/schemas/LabelValue"
                   },
                   "LastName": {
                     "type": "string"
@@ -31628,14 +31620,18 @@
                     "$ref": "#/components/schemas/LabelValue"
                   },
                   "userAction": {
-                    "type": "string"
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize userAction to a single string. An array such as [\"\"] makes both -ne 'create' and -eq 'create' false in PowerShell, which would skip the TAP gate while still minting a pass."
                   },
                   "Username": {
                     "type": "string"
                   },
                   "UseTAP": {
-                    "type": "string",
-                    "description": "Region TAP creation"
+                    "type": "boolean",
+                    "description": "A TAP for an existing account hands out that account's sign-in credential, so it needs the same authorisation as a role grant — otherwise it can target a Global Administrator. Destructive expiry actions (DeleteUser/DisableUser) also need the same gate — otherwise a capped operator can schedule account deletion without the role-template / approval check."
                   }
                 },
                 "required": [
@@ -41703,6 +41699,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -42078,12 +42077,11 @@
                 "type": "object",
                 "properties": {
                   "action": {
-                    "type": "string",
-                    "enum": [
-                      "Add",
-                      "AddTemporary",
-                      "Remove"
-                    ]
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelValue"
+                    },
+                    "description": "Normalize action to a single string. An array such as [\"Add\",\"Noop\"] makes `-in` false while `switch` still dispatches Add, which would skip the JIT gate below."
                   },
                   "displayName": {
                     "type": "string"
@@ -49671,6 +49669,78 @@
         "x-cipp-role": "Sharepoint.Site.ReadWrite"
       }
     },
+    "/api/ExecTenantCPVRefresh": {
+      "post": {
+        "summary": "ExecTenantCPVRefresh",
+        "operationId": "ExecTenantCPVRefresh",
+        "tags": [
+          "Tenant > Administration > Tenant"
+        ],
+        "description": "Guarded single-tenant CPV permissions refresh. dryRun/preview defaults to true. Never\nresets the service principal (ResetSP / reset / Partner Center applicationconsents DELETE\nare refused). Requires tenantFilter, ticketNumber (6 to 8 digits), and reason. Refuses\nAllTenants, tenant groups, PartnerTenant, the partner tenant id, unknown tenants, and\ndirectTenant privilege. Execute applies Set-CIPPCPVConsent -ResetSP false only when the\nCIPP-SAM principal is missing, then CIPPDefaults app/delegated permissions and SAM admin\nroles. A durable 10-minute per-tenant cooldown applies to execute.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tenantFilter": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tenantFilter"
+                ],
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/tenantFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "429": {
+            "description": "Throttled by the upstream Microsoft API"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Tenant.CPV.ReadWrite"
+      }
+    },
     "/api/ExecTenantGroup": {
       "post": {
         "summary": "Entrypoint for tenant group management",
@@ -51694,9 +51764,10 @@
           {
             "name": "CleanupStale",
             "in": "query",
+            "description": "Query strings are literal \"true\"; PowerShell's `\"true\" -eq $true` is False (bool→\"True\").",
             "required": false,
             "schema": {
-              "type": "boolean"
+              "type": "string"
             }
           },
           {
@@ -51717,6 +51788,9 @@
                   "type": "object",
                   "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
                   "properties": {
+                    "BackendVersions": {
+                      "x-cipp-field-source": "backend"
+                    },
                     "LocalCIPPAPIVersion": {
                       "x-cipp-field-source": "backend"
                     },
@@ -63623,7 +63697,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Lists the current CIPP extension configuration, including settings for HaloPSA, NinjaOne, Hudu, and other integrations.",
+        "description": "Lists the current CIPP extension configuration, including settings for NinjaOne and other integrations.",
         "responses": {
           "200": {
             "description": "Success",
@@ -66347,73 +66421,6 @@
         "x-cipp-tenant-group": true
       }
     },
-    "/api/ListHaloClients": {
-      "get": {
-        "summary": "ListHaloClients",
-        "operationId": "ListHaloClients",
-        "tags": [
-          "CIPP > Extensions"
-        ],
-        "description": "Lists client records from the configured HaloPSA instance for tenant mapping purposes.",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "description": "Derived from the fields written into the storage table it reads, and the fields the endpoint selects onto each record. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
-                    "properties": {
-                      "config": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "ETag": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "label": {
-                        "x-cipp-field-source": "backend"
-                      },
-                      "PartitionKey": {
-                        "x-cipp-field-source": "storage"
-                      },
-                      "RowKey": {
-                        "x-cipp-field-source": "storage"
-                      },
-                      "Timestamp": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "value": {
-                        "x-cipp-field-source": "backend"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "CIPP.Extension.Read"
-      }
-    },
     "/api/ListHistoricalSearches": {
       "get": {
         "summary": "ListHistoricalSearches",
@@ -68569,6 +68576,10 @@
                         "type": "string",
                         "x-cipp-field-source": "storage"
                       },
+                      "ExpireAction": {
+                        "type": "string",
+                        "x-cipp-field-source": "storage"
+                      },
                       "GroupIds": {
                         "type": "string",
                         "x-cipp-field-source": "storage"
@@ -68636,7 +68647,6 @@
                         "x-cipp-field-source": "storage,backend,frontend"
                       },
                       "TargetUser": {
-                        "type": "string",
                         "x-cipp-field-source": "storage,backend,frontend"
                       },
                       "Tenant": {
@@ -87157,6 +87167,9 @@
               }
             }
           },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
           "401": {
             "description": "Unauthorized - invalid or missing bearer token"
           },
@@ -87978,7 +87991,7 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Identity.Role.ReadWrite"
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite"
       }
     },
     "/api/RemoveOutboundSpamFilter": {

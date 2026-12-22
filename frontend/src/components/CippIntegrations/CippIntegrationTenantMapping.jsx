@@ -165,7 +165,7 @@ const CippIntegrationSettings = ({ children }) => {
   const extension = extensions.find((extension) => extension.id === router.query.id);
 
   // Only these extensions support syncing a single tenant through ExecExtensionSync.
-  const tenantSyncExtensions = ["NinjaOne", "Hudu"];
+  const tenantSyncExtensions = ["NinjaOne"];
 
   const actions = [
     ...(extension?.id === "Hudu"

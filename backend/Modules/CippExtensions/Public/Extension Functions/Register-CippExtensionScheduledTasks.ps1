@@ -2,7 +2,7 @@ function Register-CIPPExtensionScheduledTasks {
     param(
         [switch]$Reschedule,
         [int64]$NextSync = (([datetime]::UtcNow.AddMinutes(30)) - (Get-Date '1/1/1970')).TotalSeconds,
-        [string[]]$Extensions = @('Hudu', 'NinjaOne', 'CustomData', 'Sherweb')
+        [string[]]$Extensions = @('NinjaOne', 'CustomData', 'Sherweb')
     )
 
     # get extension configuration and mappings table
@@ -25,6 +25,15 @@ function Register-CIPPExtensionScheduledTasks {
         Remove-CIPPAzDataTableEntity -Force @ScheduledTasksTable -Entity $Entity
     }
     $ScheduledTasks = @() # Clear the list since we removed them all
+
+    # Retired extensions: remove their push tasks even when the tenant stays mapped by another extension.
+    $RetiredPushTasks = @($PushTasks | Where-Object { $_.SyncType -in @('Hudu', 'HaloPSA') })
+    foreach ($Task in $RetiredPushTasks) {
+        Write-Information "Removing retired $($Task.SyncType) task: $($Task.Name) for tenant $($Task.Tenant)"
+        $Entity = $Task | Select-Object -Property PartitionKey, RowKey
+        Remove-CIPPAzDataTableEntity -Force @ScheduledTasksTable -Entity $Entity
+    }
+    $PushTasks = @($PushTasks | Where-Object { $_.SyncType -notin @('Hudu', 'HaloPSA') })
 
     $MappedTenants = [System.Collections.Generic.List[string]]::new()
     foreach ($Extension in $Extensions) {

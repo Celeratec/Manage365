@@ -47,6 +47,9 @@ function Invoke-CIPPBecContainment {
         CIPP request headers for logging.
     .PARAMETER APIName
         Logging API name.
+    .PARAMETER AllowAlertEngine
+        Built-in Alert Engine automation only: lets the credential actions run under the 'Alert Engine'
+        header sentinel instead of a caller identity. The scheduler and the audit-rule dispatcher strip it.
     .FUNCTIONALITY
         Internal
     #>
@@ -63,7 +66,8 @@ function Invoke-CIPPBecContainment {
         $RunResults,
         [string]$DeploymentId,
         $Headers,
-        [string]$APIName = 'BECRemediate'
+        [string]$APIName = 'BECRemediate',
+        [switch]$AllowAlertEngine
     )
 
     $Catalog = Get-CIPPBecContainmentActions
@@ -139,7 +143,7 @@ function Invoke-CIPPBecContainment {
             try {
                 switch ($Id) {
                     'ResetPassword' {
-                        $R = Set-CIPPResetPassword -UserID $UserPrincipalName -TenantFilter $TenantFilter -APIName $APIName -Headers $Headers
+                        $R = Set-CIPPResetPassword -UserID $UserPrincipalName -TenantFilter $TenantFilter -APIName $APIName -Headers $Headers -AllowAlertEngine:$AllowAlertEngine
                         & $Add $Id $UserPrincipalName ($R.state ?? 'success') ([string]$R.resultText) $R.copyField
                     }
                     'DisableAccount' {
@@ -164,7 +168,7 @@ function Invoke-CIPPBecContainment {
                         foreach ($MethodId in $MethodIds) {
                             $Target = if ([string]::IsNullOrEmpty($MethodId)) { $UserPrincipalName } else { $MethodId }
                             try {
-                                $R = if ([string]::IsNullOrEmpty($MethodId)) { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -Headers $Headers -APIName $APIName } else { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -MethodId $MethodId -Headers $Headers -APIName $APIName }
+                                $R = if ([string]::IsNullOrEmpty($MethodId)) { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -Headers $Headers -APIName $APIName -AllowAlertEngine:$AllowAlertEngine } else { Remove-CIPPUserMFA -UserPrincipalName $UserPrincipalName -TenantFilter $TenantFilter -MethodId $MethodId -Headers $Headers -APIName $APIName -AllowAlertEngine:$AllowAlertEngine }
                                 $State = if ([string]$R -like '*No MFA method*') { 'info' } else { 'success' }
                                 & $Add $Id $Target $State ([string]$R) $null
                             } catch {
@@ -183,6 +187,11 @@ function Invoke-CIPPBecContainment {
                             $AssignmentIds = @($Flagged | Where-Object { $_.Type -eq 'AppRoleAssignment' } | ForEach-Object { $_.Id })
                         }
                         if ($GrantIds.Count -eq 0 -and $AssignmentIds.Count -eq 0) { & $Add $Id $UserPrincipalName 'info' 'No flagged application consents to revoke' $null; break }
+                        # These ids are formatted into Graph URLs. A value such as '..' would retarget
+                        # the app-only request at another directory object, so only GUIDs are accepted.
+                        $BecIdPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                        $InvalidIds = @(@($GrantIds) + @($AssignmentIds) | Where-Object { "$_" -notmatch $BecIdPattern })
+                        if ($InvalidIds.Count -gt 0) { & $Add $Id $UserPrincipalName 'error' 'Refused: grant and assignment ids must be GUIDs.' $null; break }
                         & $AddMany $Id (Remove-CIPPUserOAuthGrant -TenantFilter $TenantFilter -UserId $UserId -GrantIds $GrantIds -AppRoleAssignmentIds $AssignmentIds -Headers $Headers -APIName $APIName)
                     }
                     'DisableServicePrincipals' {
@@ -191,6 +200,8 @@ function Invoke-CIPPBecContainment {
                             $SpIds = @($RunResults.UserGrants | Where-Object { $_.Risk -eq 'CatalogMatch' -and $_.ClientServicePrincipalId } | ForEach-Object { $_.ClientServicePrincipalId } | Select-Object -Unique)
                         }
                         if ($SpIds.Count -eq 0) { & $Add $Id $UserPrincipalName 'info' 'No catalog-matched applications to disable' $null; break }
+                        $BecIdPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                        if (@($SpIds | Where-Object { "$_" -notmatch $BecIdPattern }).Count -gt 0) { & $Add $Id $UserPrincipalName 'error' 'Refused: service principal ids must be GUIDs.' $null; break }
                         foreach ($SpId in $SpIds) {
                             try {
                                 $null = New-GraphPOSTRequest -uri "https://graph.microsoft.com/v1.0/servicePrincipals/$SpId" -tenantid $TenantFilter -type PATCH -body '{"accountEnabled":false}' -AsApp $true

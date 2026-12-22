@@ -17,7 +17,16 @@ function Invoke-ExecUpdateRefreshToken {
         # Handle refresh token update
         #make sure we get the latest authentication:
         $auth = Get-CIPPAuthentication
-        $IsPartnerTenant = $env:TenantID -eq $Request.body.tenantId
+        $TenantId = [string]$Request.body.tenantId
+        # tenantId is also used as the Key Vault / DevSecrets name for non-partner tenants.
+        # Reject anything that is not a GUID so a caller cannot overwrite credential secrets
+        # such as ApplicationSecret, SAMCertificate, SSOAppSecret, or RefreshToken.
+        $ParsedTenantId = [guid]::Empty
+        if ([string]::IsNullOrWhiteSpace($TenantId) -or -not [guid]::TryParse($TenantId, [ref]$ParsedTenantId)) {
+            throw 'tenantId must be a tenant GUID; refusing to use it as a Key Vault secret name.'
+        }
+        $TenantId = $ParsedTenantId.ToString()
+        $IsPartnerTenant = $env:TenantID -eq $TenantId
 
         if ($env:AzureWebJobsStorage -eq 'UseDevelopmentStorage=true' -or $env:NonLocalHostAzurite -eq 'true') {
             $DevSecretsTable = Get-CIPPTable -tablename 'DevSecrets'
@@ -26,7 +35,7 @@ function Invoke-ExecUpdateRefreshToken {
                 $Secret | Add-Member -MemberType NoteProperty -Name 'RefreshToken' -Value $Request.body.refreshtoken -Force
                 Set-Item -Path env:RefreshToken -Value $Request.body.refreshtoken -Force
             } else {
-                $name = $Request.body.tenantId -replace '-', '_'
+                $name = $TenantId -replace '-', '_'
                 $Secret | Add-Member -MemberType NoteProperty -Name $name -Value $Request.body.refreshtoken -Force
                 Set-Item -Path env:$name -Value $Request.body.refreshtoken -Force
             }
@@ -36,8 +45,8 @@ function Invoke-ExecUpdateRefreshToken {
                 $null = Set-CippKeyVaultSecret -VaultName $kv -Name 'RefreshToken' -SecretValue (ConvertTo-SecureString -String $Request.body.refreshtoken -AsPlainText -Force)
                 Set-Item -Path env:RefreshToken -Value $Request.body.refreshtoken -Force
             } else {
-                Write-Information "$($env:TenantID) does not match $($Request.body.tenantId) - adding a new secret for the tenant."
-                $name = $Request.body.tenantId
+                Write-Information "$($env:TenantID) does not match $TenantId - adding a new secret for the tenant."
+                $name = $TenantId
                 try {
                     $null = Set-CippKeyVaultSecret -VaultName $kv -Name $name -SecretValue (ConvertTo-SecureString -String $Request.body.refreshtoken -AsPlainText -Force)
                     Set-Item -Path env:$name -Value $Request.body.refreshtoken -Force
@@ -53,7 +62,7 @@ function Invoke-ExecUpdateRefreshToken {
         if ($IsPartnerTenant) {
             $null = Clear-CippTokenCache
         } else {
-            $null = Clear-CippTokenCache -TenantFilter $Request.body.tenantId
+            $null = Clear-CippTokenCache -TenantFilter $TenantId
         }
         $null = Set-CIPPCredentialVersion
 
@@ -78,13 +87,13 @@ function Invoke-ExecUpdateRefreshToken {
             }
         }
 
-        if ($request.body.tenantId -eq $env:TenantID) {
+        if ($TenantId -eq $env:TenantID) {
             $TenantName = 'your partner tenant'
         } else {
-            $TenantName = $request.body.tenantId
+            $TenantName = $TenantId
         }
         $Result = "Successfully updated the credentials for $($TenantName). You may continue to the next step, or add additional tenants if required."
-        Write-LogMessage -headers $Headers -API $APIName -tenant $Request.body.tenantId -message $Result -Sev 'Info'
+        Write-LogMessage -headers $Headers -API $APIName -tenant $TenantId -message $Result -Sev 'Info'
         $Results = @{
             'resultText' = $Result
             'state'      = 'success'

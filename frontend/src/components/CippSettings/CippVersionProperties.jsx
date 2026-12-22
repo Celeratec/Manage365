@@ -435,7 +435,7 @@ const CippVersionProperties = () => {
         >
           Check Updates
         </Button>
-        <Tooltip title="Remove outdated version entries (v6.x and older) from the database">
+        <Tooltip title="Remove legacy Function App version rows and pre-v7 entries from the Version table, and refresh the current site version">
           <Button
             variant="outlined"
             color="secondary"

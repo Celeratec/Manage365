@@ -10,29 +10,57 @@ function Invoke-GetVersion {
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
     $CIPPVersion = $request.query.LocalVersion
-    $CleanupStale = $request.query.CleanupStale -eq $true
+    # Query strings are literal "true"; PowerShell's `"true" -eq $true` is False (bool→"True").
+    $CleanupStale = [string]$request.query.CleanupStale -match '^(?i:true|1|yes)$'
 
     # If cleanup requested, remove stale version entries first
     if ($CleanupStale) {
         try {
             $VersionTable = Get-CippTable -tablename 'Version'
-            $AllVersions = Get-CIPPAzDataTableEntity @VersionTable -Filter "PartitionKey eq 'Version'"
+            $AllVersions = @(Get-CIPPAzDataTableEntity @VersionTable -Filter "PartitionKey eq 'Version'")
+            $CurrentSite = [string]$env:WEBSITE_SITE_NAME
 
             foreach ($ver in $AllVersions) {
-                # Remove entries with very old versions (before v7.0.0) or invalid versions
-                if ($ver.Version) {
+                $RemoveReason = $null
+
+                # Offload Function Apps (proc / auditlog / standards / usertasks) are not used on the
+                # single Linux container host; leftover Version rows only confuse the settings card.
+                if (Test-CippOffloadFunctionApp -SiteName $ver.RowKey) {
+                    $RemoveReason = 'legacy offload Function App'
+                } elseif ($IsLinux -and $ver.RowKey -ne 'frontend' -and $ver.RowKey -ne $CurrentSite -and -not [string]::IsNullOrWhiteSpace($CurrentSite)) {
+                    # Any other non-current site row on Linux is leftover multi-FA inventory.
+                    $RemoveReason = 'legacy Function App row on Linux container host'
+                } elseif ($ver.Version) {
                     try {
                         $semVer = [semver]$ver.Version
                         if ($semVer.Major -lt 7) {
-                            Write-Information "Removing stale version entry: $($ver.RowKey) = $($ver.Version)"
-                            Remove-CIPPAzDataTableEntity @VersionTable -Entity $ver
+                            $RemoveReason = 'pre-v7 version'
                         }
                     } catch {
-                        # Invalid semver - remove it
-                        Write-Information "Removing invalid version entry: $($ver.RowKey) = $($ver.Version)"
-                        Remove-CIPPAzDataTableEntity @VersionTable -Entity $ver
+                        $RemoveReason = 'invalid semver'
                     }
                 }
+
+                if ($RemoveReason) {
+                    Write-Information "Removing stale version entry ($RemoveReason): $($ver.RowKey) = $($ver.Version)"
+                    Remove-CIPPAzDataTableEntity @VersionTable -Entity $ver
+                }
+            }
+
+            # Keep the current site's Version row aligned with the running API so Main API is not stuck on a cutover-era value.
+            $APIVersion = $null
+            try {
+                $APIVersion = (Get-Content -Path (Join-Path $env:CIPPRootPath 'version_latest.txt') -TotalCount 1 -ErrorAction Stop).ToString().Trim()
+            } catch {
+                $APIVersion = [string]($env:APP_VERSION ?? '')
+            }
+            if (-not [string]::IsNullOrWhiteSpace($CurrentSite) -and -not [string]::IsNullOrWhiteSpace($APIVersion)) {
+                Add-CIPPAzDataTableEntity @VersionTable -Entity ([pscustomobject]@{
+                        PartitionKey = 'Version'
+                        RowKey       = $CurrentSite
+                        Version      = $APIVersion
+                    }) -Force
+                Write-Information "Upserted current site version entry: $CurrentSite = $APIVersion"
             }
         } catch {
             Write-Warning "Failed to cleanup stale versions: $($_.Exception.Message)"
@@ -52,6 +80,7 @@ function Invoke-GetVersion {
             RemoteCIPPAPIVersion = 'Unknown'
             OutOfDateCIPP        = $false
             OutOfDateCIPPAPI     = $false
+            BackendVersions      = @()
         }
     }
 
@@ -80,10 +109,10 @@ function Invoke-GetVersion {
     $History = @(Get-CIPPVersionHistory)
     $ImageTag = Get-CIPPRunningImageTag
 
-    $Version | Add-Member -NotePropertyName 'ImageTag' -NotePropertyValue $ImageTag
-    $Version | Add-Member -NotePropertyName 'Hosting' -NotePropertyValue $Hosting
-    $Version | Add-Member -NotePropertyName 'VersionHistory' -NotePropertyValue $History
-    $Version | Add-Member -NotePropertyName 'LastUpdate' -NotePropertyValue ($History.Count -gt 0 ? $History[0] : $null)
+    $Version | Add-Member -NotePropertyName 'ImageTag' -NotePropertyValue $ImageTag -Force
+    $Version | Add-Member -NotePropertyName 'Hosting' -NotePropertyValue $Hosting -Force
+    $Version | Add-Member -NotePropertyName 'VersionHistory' -NotePropertyValue $History -Force
+    $Version | Add-Member -NotePropertyName 'LastUpdate' -NotePropertyValue ($History.Count -gt 0 ? $History[0] : $null) -Force
 
     return ([HttpResponseContext]@{
             StatusCode = [HttpStatusCode]::OK

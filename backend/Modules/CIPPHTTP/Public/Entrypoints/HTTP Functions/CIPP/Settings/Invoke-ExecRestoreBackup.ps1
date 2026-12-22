@@ -15,7 +15,15 @@ function Invoke-ExecRestoreBackup {
     $AzureTableTypes = @(
         [string], [int], [long], [double], [bool], [datetime], [guid], [byte[]]
     )
-    $RestrictedTables = @('AccessRoleGroups', 'allowedAppRoles', 'AccessIPRanges', 'CustomRoles', 'DevSecrets') # tables that require superadmin to restore
+    # Non-superadmins may only restore inert reference data. Templates, standards, scripts,
+    # webhooks and anything later deployed or executed stay superadmin-only (default-deny).
+    $AllowedTablesForNonSuperAdmin = @(
+        'CippReplacemap'
+        'CommunityRepos'
+        'Domains'
+        'GraphPresets'
+        'ExcludedLicenses'
+    )
 
     # Resolve the calling user's roles, including Entra group-based roles
     $CallingUser = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Request.Headers.'x-ms-client-principal')) | ConvertFrom-Json
@@ -63,8 +71,8 @@ function Invoke-ExecRestoreBackup {
                     if ($_.table -eq 'Config' -and $_.PartitionKey -eq 'OffloadFunctions') {
                         return
                     }
-                    if ($RestrictedTables -contains $_.table -and -not $IsSuperAdmin) {
-                        Write-Information "Skipping restricted table '$($_.table)' - user does not have superadmin rights"
+                    if (-not $IsSuperAdmin -and $AllowedTablesForNonSuperAdmin -notcontains $_.table) {
+                        Write-Information "Skipping table '$($_.table)' - not on the non-superadmin restore allow-list"
                         return
                     }
                     $Table = Get-CippTable -tablename $_.table
@@ -96,8 +104,8 @@ function Invoke-ExecRestoreBackup {
                 if ($line.table -eq 'Config' -and $line.PartitionKey -eq 'OffloadFunctions') {
                     continue
                 }
-                if ($RestrictedTables -contains $line.table -and -not $IsSuperAdmin) {
-                    Write-Information "Skipping restricted table '$($line.table)' - user does not have superadmin rights"
+                if (-not $IsSuperAdmin -and $AllowedTablesForNonSuperAdmin -notcontains $line.table) {
+                    Write-Information "Skipping table '$($line.table)' - not on the non-superadmin restore allow-list"
                     continue
                 }
                 $Table = Get-CippTable -tablename $line.table

@@ -131,7 +131,8 @@
       "ExecMailboxJunkConfiguration",
       "ExecFocusedInbox",
       "ExecSoftDeleteMailboxFolder",
-      "ExecRestoreMailboxFolder"
+      "ExecRestoreMailboxFolder",
+      "ExecTenantCPVRefresh"
     ],
     "Pages": [],
     "Hidden": false

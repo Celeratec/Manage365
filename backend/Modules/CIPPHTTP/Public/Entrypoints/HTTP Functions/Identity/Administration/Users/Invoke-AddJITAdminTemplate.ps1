@@ -28,6 +28,12 @@ function Invoke-AddJITAdminTemplate {
 
         Write-LogMessage -headers $Headers -API $APIName -message "Creating JIT Admin template '$TemplateName' for tenant: $TenantFilter" -Sev 'Info'
 
+        $TargetInScope = @([pscustomobject]@{ tenantFilter = $TenantFilter } | Select-CippAllowedTenantData -TenantProperty 'tenantFilter')
+        if ($TargetInScope.Count -eq 0) {
+            $FailCode = [HttpStatusCode]::Forbidden
+            throw "Not authorised to create a JIT Admin Template for tenant '$TenantFilter'"
+        }
+
         # Get user info for audit
         $UserDetails = ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Headers.'x-ms-client-principal')) | ConvertFrom-Json).userDetails
 

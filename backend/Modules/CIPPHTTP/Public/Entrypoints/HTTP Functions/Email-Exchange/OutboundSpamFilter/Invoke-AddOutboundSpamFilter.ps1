@@ -87,12 +87,13 @@ Function Invoke-AddOutboundSpamFilter {
             $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
             if ($Request.Body) {
                 if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
+                    # The loop tenant is authoritative: a body tenantFilter must not replace it.
                     foreach ($Key in @($Request.Body.Keys)) {
-                        if ($Key -notin @('selectedTenants')) { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] }
+                        if ($Key -notin @('selectedTenants', 'tenantFilter')) { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] }
                     }
                 } else {
                     foreach ($Prop in $Request.Body.PSObject.Properties) {
-                        if ($Prop.Name -notin @('selectedTenants')) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
+                        if ($Prop.Name -notin @('selectedTenants', 'tenantFilter')) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
                     }
                 }
             }
