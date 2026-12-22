@@ -9,12 +9,21 @@ Function Invoke-ExecExtensionTest {
     #>
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
+    $SupportedExtensions = @('Gradient', 'CIPP-API', 'NinjaOne', 'PWPush', 'Sherweb', 'HIBP', 'GitHub')
+    $ExtensionName = $Request.Query.extensionName
+    if ([string]::IsNullOrWhiteSpace($ExtensionName) -or $SupportedExtensions -notcontains $ExtensionName) {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = [pscustomobject]@{ 'Results' = "Unsupported extensionName '$ExtensionName'. Supported values: $($SupportedExtensions -join ', ')." }
+            })
+    }
+
     $Table = Get-CIPPTable -TableName Extensionsconfig
     $Configuration = ((Get-CIPPAzDataTableEntity @Table).config | ConvertFrom-Json)
     $StatusCode = [HttpStatusCode]::OK
     # Interact with query parameters or the body of the request.
     try {
-        switch ($Request.Query.extensionName) {
+        switch ($ExtensionName) {
             'Gradient' {
                 $GradientToken = Get-GradientToken -Configuration $Configuration.Gradient
                 if ($GradientToken) {
