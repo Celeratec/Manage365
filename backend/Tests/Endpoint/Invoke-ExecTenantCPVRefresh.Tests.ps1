@@ -178,9 +178,9 @@ Describe 'Invoke-ExecTenantCPVRefresh' {
     }
 
     Context 'ResetSP refused' {
-        It 'returns 403 when ResetSP is in the body and never forwards it' {
+        It 'returns 400 when ResetSP is in the body and never forwards it' {
             $Response = Invoke-ExecTenantCPVRefresh -Request (New-CpvRequest -Body @{ ResetSP = $true; dryRun = $false }) -TriggerMetadata $null
-            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::Forbidden)
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
             $Response.Body.Status | Should -Be 'Failed'
             $Response.Body.Results | Should -Match 'ResetSP'
             $script:RefreshCalled | Should -BeFalse
@@ -188,16 +188,16 @@ Describe 'Invoke-ExecTenantCPVRefresh' {
             $script:AuditCalls.Count | Should -BeGreaterThan 0
         }
 
-        It 'returns 403 when reset is in the query string' {
+        It 'returns 400 when reset is in the query string' {
             $Response = Invoke-ExecTenantCPVRefresh -Request (New-CpvRequest -Query @{ reset = '1' }) -TriggerMetadata $null
-            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::Forbidden)
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
             $Response.Body.Results | Should -Match 'reset'
             $script:RefreshCalled | Should -BeFalse
         }
 
-        It 'returns 403 when resetSP is present even if false' {
+        It 'returns 400 when resetSP is present even if false' {
             $Response = Invoke-ExecTenantCPVRefresh -Request (New-CpvRequest -Body @{ resetSP = $false }) -TriggerMetadata $null
-            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::Forbidden)
+            $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
             $script:RefreshCalled | Should -BeFalse
         }
     }
