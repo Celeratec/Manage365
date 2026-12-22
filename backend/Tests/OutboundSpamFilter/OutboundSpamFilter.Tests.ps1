@@ -1035,6 +1035,53 @@ Describe 'Invoke-ListOutboundSpamFilter' {
     }
 }
 
+Describe 'OutboundSpamFilter tenant precedence (gate and Exchange use the same tenant)' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock Get-NormalizedError { param($Message) return $Message }
+        Mock Get-CippException { param($Exception) return @{ NormalizedError = $Exception.Message } }
+        $script:GateTenant = $null
+        # Stop after the gate: the assertion is on the tenant the gate authorises.
+        Mock Test-CIPPGuardedWriteRequest {
+            $script:GateTenant = $Request.Body.tenantFilter
+            [PSCustomObject]@{ Ok = $false; StatusCode = [HttpStatusCode]::BadRequest; Message = 'stop' }
+        }
+    }
+
+    It 'Remove: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; policyIdentity = 'TestPolicy' }
+        }
+        $null = Invoke-RemoveOutboundSpamFilter -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+
+    It 'Edit: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; policyIdentity = 'TestPolicy' }
+        }
+        $null = Invoke-EditOutboundSpamFilter -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+
+    It 'Toggle: a body tenantFilter does not replace the query tenant' {
+        $Request = @{
+            Params = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+            Headers = @{}
+            Query = @{ tenantFilter = 'tenant-query.onmicrosoft.com' }
+            Body = @{ tenantFilter = 'tenant-body.onmicrosoft.com'; ruleIdentity = 'TestRule'; state = 'Enabled' }
+        }
+        $null = Invoke-ToggleOutboundSpamFilterRule -Request $Request
+        $script:GateTenant | Should -Be 'tenant-query.onmicrosoft.com'
+    }
+}
+
 Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)' {
     BeforeAll {
         $GuardedPath = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))) 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1'

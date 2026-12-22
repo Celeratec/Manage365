@@ -25,9 +25,11 @@ Function Invoke-RemoveOutboundSpamFilter {
     $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
     if ($Request.Body) {
         if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
-            foreach ($Key in @($Request.Body.Keys)) { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] }
+            # tenantFilter is resolved once above; a body value must not replace it, or the gate
+            # would authorise one tenant while the Exchange calls run against another.
+            foreach ($Key in @($Request.Body.Keys)) { if ($Key -ne 'tenantFilter') { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] } }
         } else {
-            foreach ($Prop in $Request.Body.PSObject.Properties) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
+            foreach ($Prop in $Request.Body.PSObject.Properties) { if ($Prop.Name -ne 'tenantFilter') { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value } }
         }
     }
     if ($Request.Query) {
