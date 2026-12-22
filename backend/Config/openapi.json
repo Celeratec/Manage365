@@ -20927,13 +20927,6 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "applicationId": {
-                    "type": "string"
-                  },
-                  "ApplicationSecret": {
-                    "type": "string",
-                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
-                  },
                   "baselineOption": {
                     "type": "string"
                   },
@@ -20944,9 +20937,6 @@
                   "email": {
                     "type": "string"
                   },
-                  "RefreshToken": {
-                    "type": "string"
-                  },
                   "selectedBaselines": {
                     "type": "array",
                     "items": {
@@ -20955,9 +20945,6 @@
                     "description": "do a single download of the selected baselines."
                   },
                   "selectedOption": {
-                    "type": "string"
-                  },
-                  "tenantId": {
                     "type": "string"
                   },
                   "webhook": {
@@ -21004,6 +20991,78 @@
           }
         ],
         "x-cipp-role": "CIPP.AppSettings.ReadWrite",
+        "x-cipp-any-tenant": true
+      }
+    },
+    "/api/ExecCombinedSetupManual": {
+      "post": {
+        "summary": "ExecCombinedSetupManual",
+        "operationId": "ExecCombinedSetupManual",
+        "tags": [
+          "CIPP > Setup"
+        ],
+        "description": "Writes manually supplied CIPP-SAM credentials (tenant ID, application ID, application\nsecret, refresh token) to Key Vault (or the DevSecrets table in local Azurite mode).\nSplit out from ExecCombinedSetup so manual credential replacement requires SuperAdmin.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "applicationId": {
+                    "type": "string"
+                  },
+                  "ApplicationSecret": {
+                    "type": "string",
+                    "description": "A pasted secret has no known keyId, so stop attributing any app secret to this instance."
+                  },
+                  "RefreshToken": {
+                    "type": "string"
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
+                  "properties": {
+                    "Results": {
+                      "x-cipp-field-source": "backend"
+                    },
+                    "severity": {
+                      "x-cipp-field-source": "backend"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "CIPP.SuperAdmin.ReadWrite",
         "x-cipp-any-tenant": true
       }
     },
