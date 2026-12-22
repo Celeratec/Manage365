@@ -98,9 +98,7 @@ user-documentation/cipp/integrations/cipp-api
 user-documentation/cipp/integrations/cloudflare
 user-documentation/cipp/integrations/github
 user-documentation/cipp/integrations/gradient
-user-documentation/cipp/integrations/halopsa
 user-documentation/cipp/integrations/have-i-been-pwned
-user-documentation/cipp/integrations/hudu
 user-documentation/cipp/integrations/integration-sync
 user-documentation/cipp/integrations/ninjaone
 user-documentation/cipp/integrations/passwordpusher
