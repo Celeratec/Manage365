@@ -49730,6 +49730,9 @@
           },
           "429": {
             "description": "Throttled by the upstream Microsoft API"
+          },
+          "500": {
+            "description": "Internal server error"
           }
         },
         "security": [
