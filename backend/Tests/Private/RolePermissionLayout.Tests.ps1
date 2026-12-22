@@ -39,6 +39,7 @@ BeforeAll {
         'Identity.User.Read', 'Identity.User.ReadWrite'
         'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite'
         'Tenant.Standards.Read', 'Tenant.Standards.ReadWrite'
+        'Tenant.CPV.ReadWrite'
         'Endpoint.Device.Read'
     )
     function Get-CippHttpPermissions { $script:Universe }
@@ -112,14 +113,14 @@ Describe 'Role permission layout' {
     It 'lists <Name>' -ForEach @(
         @{ Name = 'readonly'; Roles = @('readonly'); Expected = @('CIPP.Core.Read', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Identity.User.Read', 'Tenant.Standards.Read') }
         @{ Name = 'editor'; Roles = @('editor'); Expected = @('CIPP.Core.Read', 'CIPP.Core.ReadWrite', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite', 'Identity.User.Read', 'Identity.User.ReadWrite', 'Tenant.Standards.Read') }
-        @{ Name = 'admin'; Roles = @('admin'); Expected = @('CIPP.Admin.Read', 'CIPP.Admin.ReadWrite', 'CIPP.AppSettings.Read', 'CIPP.AppSettings.ReadWrite', 'CIPP.Core.Read', 'CIPP.Core.ReadWrite', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite', 'Identity.User.Read', 'Identity.User.ReadWrite', 'Tenant.Standards.Read', 'Tenant.Standards.ReadWrite') }
+        @{ Name = 'admin'; Roles = @('admin'); Expected = @('CIPP.Admin.Read', 'CIPP.Admin.ReadWrite', 'CIPP.AppSettings.Read', 'CIPP.AppSettings.ReadWrite', 'CIPP.Core.Read', 'CIPP.Core.ReadWrite', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite', 'Identity.User.Read', 'Identity.User.ReadWrite', 'Tenant.CPV.ReadWrite', 'Tenant.Standards.Read', 'Tenant.Standards.ReadWrite') }
         @{ Name = 'superadmin'; Roles = @('superadmin'); Expected = 'everything' }
         @{ Name = 'one custom role'; Roles = @('identity-rw'); Expected = @('CIPP.Core.Read', 'Identity.User.Read', 'Identity.User.ReadWrite') }
         @{ Name = 'two custom roles as their union'; Roles = @('identity-rw', 'exchange-read'); Expected = @('CIPP.Core.Read', 'Exchange.Mailbox.Read', 'Identity.User.Read', 'Identity.User.ReadWrite') }
         @{ Name = 'readonly narrowed by a custom role, which cannot lift it to ReadWrite'; Roles = @('readonly', 'identity-rw'); Expected = @('CIPP.Core.Read', 'Identity.User.Read') }
         @{ Name = 'editor narrowed by a custom role'; Roles = @('editor', 'identity-rw'); Expected = @('CIPP.Core.Read', 'Identity.User.Read', 'Identity.User.ReadWrite') }
         @{ Name = 'editor narrowed by a custom role, keeping the editor exclusion'; Roles = @('editor', 'standards-rw'); Expected = @('Tenant.Standards.Read') }
-        @{ Name = 'admin, which a custom role does not narrow'; Roles = @('admin', 'exchange-read'); Expected = @('CIPP.Admin.Read', 'CIPP.Admin.ReadWrite', 'CIPP.AppSettings.Read', 'CIPP.AppSettings.ReadWrite', 'CIPP.Core.Read', 'CIPP.Core.ReadWrite', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite', 'Identity.User.Read', 'Identity.User.ReadWrite', 'Tenant.Standards.Read', 'Tenant.Standards.ReadWrite') }
+        @{ Name = 'admin, which a custom role does not narrow'; Roles = @('admin', 'exchange-read'); Expected = @('CIPP.Admin.Read', 'CIPP.Admin.ReadWrite', 'CIPP.AppSettings.Read', 'CIPP.AppSettings.ReadWrite', 'CIPP.Core.Read', 'CIPP.Core.ReadWrite', 'Endpoint.Device.Read', 'Exchange.Mailbox.Read', 'Exchange.Mailbox.ReadWrite', 'Identity.User.Read', 'Identity.User.ReadWrite', 'Tenant.CPV.ReadWrite', 'Tenant.Standards.Read', 'Tenant.Standards.ReadWrite') }
     ) {
         $Want = if ($Expected -eq 'everything') { $script:Universe } else { $Expected }
         @(Get-CippAllowedPermissions -UserRoles $Roles -InformationAction SilentlyContinue) | Should -Be @($Want | Sort-Object)
