@@ -34,6 +34,11 @@ function Invoke-ExecExtensionsConfig {
             })
     }
 
+    # Retired integrations are never persisted, so a stale client cannot re-enable them.
+    foreach ($Retired in @('HaloPSA', 'Hudu')) {
+        $Body.PSObject.Properties.Remove($Retired)
+    }
+
     $StatusCode = [HttpStatusCode]::OK
     $Results = try {
         # Check if NinjaOne URL is set correctly and the instance has at least version 5.6

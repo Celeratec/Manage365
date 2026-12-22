@@ -14,6 +14,10 @@ function Invoke-ListExtensionsConfig {
         $Config = (Get-CIPPAzDataTableEntity @Table).config
         if ($Config -and (Test-Json -Json $Config -ErrorAction SilentlyContinue)) {
             $Body = $Config | ConvertFrom-Json -Depth 10 -ErrorAction Stop
+            # Retired integrations: a stored row must not advertise them as enabled to the UI.
+            foreach ($Retired in @('HaloPSA', 'Hudu')) {
+                $Body.PSObject.Properties.Remove($Retired)
+            }
         } else {
             $Body = @{}
         }

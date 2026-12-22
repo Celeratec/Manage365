@@ -89,7 +89,10 @@ Function Invoke-ExecExtensionSync {
                 Write-LogMessage -API 'NinjaOneSync' -tenant 'none' -message "Could not start NinjaOne Sync $($_.Exception.Message)" -sev Error
             }
         }
-
+        default {
+            $StatusCode = [HttpStatusCode]::BadRequest
+            $Results = [pscustomobject]@{'Results' = "Extension '$($Request.Query.Extension)' does not support sync; nothing was queued." }
+        }
     }
 
 
