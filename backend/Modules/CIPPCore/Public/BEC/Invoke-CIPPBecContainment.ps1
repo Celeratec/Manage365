@@ -187,6 +187,11 @@ function Invoke-CIPPBecContainment {
                             $AssignmentIds = @($Flagged | Where-Object { $_.Type -eq 'AppRoleAssignment' } | ForEach-Object { $_.Id })
                         }
                         if ($GrantIds.Count -eq 0 -and $AssignmentIds.Count -eq 0) { & $Add $Id $UserPrincipalName 'info' 'No flagged application consents to revoke' $null; break }
+                        # These ids are formatted into Graph URLs. A value such as '..' would retarget
+                        # the app-only request at another directory object, so only GUIDs are accepted.
+                        $BecIdPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                        $InvalidIds = @(@($GrantIds) + @($AssignmentIds) | Where-Object { "$_" -notmatch $BecIdPattern })
+                        if ($InvalidIds.Count -gt 0) { & $Add $Id $UserPrincipalName 'error' 'Refused: grant and assignment ids must be GUIDs.' $null; break }
                         & $AddMany $Id (Remove-CIPPUserOAuthGrant -TenantFilter $TenantFilter -UserId $UserId -GrantIds $GrantIds -AppRoleAssignmentIds $AssignmentIds -Headers $Headers -APIName $APIName)
                     }
                     'DisableServicePrincipals' {
@@ -195,6 +200,8 @@ function Invoke-CIPPBecContainment {
                             $SpIds = @($RunResults.UserGrants | Where-Object { $_.Risk -eq 'CatalogMatch' -and $_.ClientServicePrincipalId } | ForEach-Object { $_.ClientServicePrincipalId } | Select-Object -Unique)
                         }
                         if ($SpIds.Count -eq 0) { & $Add $Id $UserPrincipalName 'info' 'No catalog-matched applications to disable' $null; break }
+                        $BecIdPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                        if (@($SpIds | Where-Object { "$_" -notmatch $BecIdPattern }).Count -gt 0) { & $Add $Id $UserPrincipalName 'error' 'Refused: service principal ids must be GUIDs.' $null; break }
                         foreach ($SpId in $SpIds) {
                             try {
                                 $null = New-GraphPOSTRequest -uri "https://graph.microsoft.com/v1.0/servicePrincipals/$SpId" -tenantid $TenantFilter -type PATCH -body '{"accountEnabled":false}' -AsApp $true

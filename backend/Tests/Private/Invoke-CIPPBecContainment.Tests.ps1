@@ -31,7 +31,7 @@ BeforeAll {
 
     $script:Mutators = @('Set-CIPPResetPassword', 'Set-CIPPSignInState', 'Revoke-CIPPSessions', 'Remove-CIPPUserMFA', 'Remove-CIPPUserOAuthGrant', 'Disable-CIPPInboxRules', 'Set-CIPPForwarding', 'Set-CIPPOutOfOffice', 'Remove-CIPPMailboxDelegation', 'Set-CIPPMobileDevice', 'Set-CIPPDeviceState', 'New-CIPPBecTargetedCAPolicy', 'Set-CIPPOneDriveSharing', 'New-ExoRequest', 'New-GraphPOSTRequest')
     $script:Run = [pscustomobject]@{
-        UserGrants            = @([pscustomobject]@{ Id = 'g-bad'; Type = 'DelegatedGrant'; Flagged = $true; Risk = 'CatalogMatch'; ClientServicePrincipalId = 'sp-bad' }, [pscustomobject]@{ Id = 'g-ok'; Type = 'DelegatedGrant'; Flagged = $false; Risk = 'Low' }, [pscustomobject]@{ Id = 'a-bad'; Type = 'AppRoleAssignment'; Flagged = $true; Risk = 'CatalogMatch'; ClientServicePrincipalId = 'sp-bad' })
+        UserGrants            = @([pscustomobject]@{ Id = '11111111-1111-1111-1111-111111111101'; Type = 'DelegatedGrant'; Flagged = $true; Risk = 'CatalogMatch'; ClientServicePrincipalId = '11111111-1111-1111-1111-111111111104' }, [pscustomobject]@{ Id = '11111111-1111-1111-1111-111111111102'; Type = 'DelegatedGrant'; Flagged = $false; Risk = 'Low' }, [pscustomobject]@{ Id = '11111111-1111-1111-1111-111111111103'; Type = 'AppRoleAssignment'; Flagged = $true; Risk = 'CatalogMatch'; ClientServicePrincipalId = '11111111-1111-1111-1111-111111111104' })
         Delegations           = @([pscustomobject]@{ PermissionType = 'FullAccess'; Trustee = 'outsider@example.org'; Resource = 'victim@contoso.com'; Identity = 'victim@contoso.com'; Flagged = $true }, [pscustomobject]@{ PermissionType = 'SendAs'; Trustee = 'assistant@contoso.com'; Resource = 'victim@contoso.com'; Flagged = $false })
         NewRules              = @([pscustomobject]@{ Name = 'Hide'; Identity = 'r1' })
         TransportRulesFlagged = @([pscustomobject]@{ Guid = 'tr-1'; Name = 'Exfil'; ChangedInWindow = $true }, [pscustomobject]@{ Guid = 'tr-2'; Name = 'Old'; ChangedInWindow = $false })
@@ -78,7 +78,7 @@ Describe 'Invoke-CIPPBecContainment' {
     It 'loads the case results itself when only a CaseId is given' {
         Mock Get-CIPPBecReport { [pscustomobject]@{ CaseId = 'BEC-1'; Containment = @(); Results = $script:Run } } -ParameterFilter { $IncludeResults.IsPresent }
         $null = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserId 'u1' -UserPrincipalName 'victim@contoso.com' -Actions @('RemoveOAuthGrants') -Confirmed -CaseId 'BEC-1'
-        Should -Invoke Remove-CIPPUserOAuthGrant -Times 1 -ParameterFilter { @($GrantIds) -contains 'g-bad' -and @($AppRoleAssignmentIds) -contains 'a-bad' }
+        Should -Invoke Remove-CIPPUserOAuthGrant -Times 1 -ParameterFilter { @($GrantIds) -contains '11111111-1111-1111-1111-111111111101' -and @($AppRoleAssignmentIds) -contains '11111111-1111-1111-1111-111111111103' }
     }
 
     It 'records containment on a case that is still being investigated' {
@@ -131,13 +131,13 @@ Describe 'Invoke-CIPPBecContainment' {
     }
 
     It 'prefers explicit parameters over the run''s flagged items' {
-        $Rows = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserId 'u1' -UserPrincipalName 'victim@contoso.com' -Actions @('RemoveOAuthGrants', 'DisableTransportRules', 'BlockProtocols', 'RemoveMFA') -Confirmed -RunResults $script:Run -Parameters @{ GrantIds = @('g-ok'); TransportRuleIds = @('tr-2'); Protocols = @('IMAP'); MfaMethodIds = @('m1', 'm2') }
-        Should -Invoke Remove-CIPPUserOAuthGrant -Times 1 -ParameterFilter { $GrantIds -contains 'g-ok' -and $GrantIds -notcontains 'g-bad' -and $UserId -eq 'u1' }
+        $Rows = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserId 'u1' -UserPrincipalName 'victim@contoso.com' -Actions @('RemoveOAuthGrants', 'DisableTransportRules', 'BlockProtocols', 'RemoveMFA') -Confirmed -RunResults $script:Run -Parameters @{ GrantIds = @('11111111-1111-1111-1111-111111111102'); TransportRuleIds = @('tr-2'); Protocols = @('IMAP'); MfaMethodIds = @('m1', 'm2') }
+        Should -Invoke Remove-CIPPUserOAuthGrant -Times 1 -ParameterFilter { $GrantIds -contains '11111111-1111-1111-1111-111111111102' -and $GrantIds -notcontains '11111111-1111-1111-1111-111111111101' -and $UserId -eq 'u1' }
         Should -Invoke New-ExoRequest -Times 1 -ParameterFilter { $cmdlet -eq 'Disable-TransportRule' -and $cmdParams.Identity -eq 'tr-2' }
         Should -Invoke New-ExoRequest -Times 1 -ParameterFilter { $cmdlet -eq 'Set-CASMailbox' -and $cmdParams.IMAPEnabled -eq $false -and $cmdParams.Keys.Count -eq 2 }
         Should -Invoke Remove-CIPPUserMFA -Times 2
         Should -Invoke Remove-CIPPUserMFA -Times 1 -ParameterFilter { $MethodId -eq 'm2' }
-        ($Rows | Where-Object { $_.Action -eq 'RemoveOAuthGrants' }).Target | Should -Be 'g-ok'
+        ($Rows | Where-Object { $_.Action -eq 'RemoveOAuthGrants' }).Target | Should -Be '11111111-1111-1111-1111-111111111102'
     }
 
     It 'reads parameters from a deserialised object as well as a hashtable' {
@@ -196,11 +196,17 @@ Describe 'Invoke-CIPPBecContainment' {
 
     It 'disables the run''s catalog-matched applications and deletes in-window devices through the platform helpers' {
         $Rows = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserPrincipalName 'victim@contoso.com' -Actions @('DisableServicePrincipals', 'RemoveRegisteredDevices', 'DisableMailboxAddIns') -Confirmed -RunResults $script:Run
-        Should -Invoke New-GraphPOSTRequest -Times 1 -ParameterFilter { $uri -like '*/servicePrincipals/sp-bad' -and $type -eq 'PATCH' -and $body -match '"accountEnabled":false' }
+        Should -Invoke New-GraphPOSTRequest -Times 1 -ParameterFilter { $uri -like '*/servicePrincipals/11111111-1111-1111-1111-111111111104' -and $type -eq 'PATCH' -and $body -match '"accountEnabled":false' }
         Should -Invoke Set-CIPPDeviceState -Times 1 -ParameterFilter { $Action -eq 'Delete' -and $DeviceID -eq 'entra-1' }
         Should -Invoke Set-CIPPDeviceState -Times 0 -ParameterFilter { $DeviceID -eq 'entra-old' }
         Should -Invoke New-ExoRequest -Times 1 -ParameterFilter { $cmdlet -eq 'Disable-App' -and $cmdParams.Identity -eq 'addin-1' -and $cmdParams.Mailbox -eq 'victim@contoso.com' }
         @($Rows | Where-Object { $_.state -eq 'success' }).Count | Should -Be 3
+    }
+
+    It 'refuses a non-GUID grant id before any Graph call, so a path segment cannot retarget the request' {
+        $Rows = Invoke-CIPPBecContainment -TenantFilter 'contoso.com' -UserId 'u1' -UserPrincipalName 'victim@contoso.com' -Actions @('RemoveOAuthGrants') -Confirmed -RunResults $script:Run -Parameters @{ GrantIds = @('../servicePrincipals/11111111-1111-1111-1111-111111111104') }
+        Should -Invoke Remove-CIPPUserOAuthGrant -Times 0
+        @($Rows | Where-Object { $_.state -eq 'error' }).Count | Should -BeGreaterThan 0
     }
 
     It 'returns the redacted rows for automation with -Redacted' {

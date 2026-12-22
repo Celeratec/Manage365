@@ -137,6 +137,10 @@ function Get-CIPPSchedulerBlockedCommands {
         # sidestepping the outer task's tenant coercion and creating-principal check
         'Push-ExecScheduledCommand'
         'Start-UserTasksOrchestrator'
+        # Re-enters the orchestrator and runs blocked commands in any tenant.
+        'Start-CIPPOrchestrator'
+        # Reaches the internal 'Alert Engine' exemption, which skips the JIT credential-write gate.
+        'Invoke-CippWebhookProcessing'
 
         # Activity-trigger entrypoints outside CIPPActivityTriggers - they read their tenant from an Item
         # bag rather than a tenant parameter, so the executor's tenant coercion never applies to them.
