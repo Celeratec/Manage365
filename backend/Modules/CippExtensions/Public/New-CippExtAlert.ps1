@@ -10,7 +10,7 @@ function New-CippExtAlert {
 
     # Send-CIPPAlert treats any line without a Failed/Error prefix as delivered, so report
     # requests that no enabled provider can fulfil instead of returning nothing.
-    if ($Alert.PsaTicketId) {
+    if ($Alert.PsaTicketId -or "$($Alert.Reference)" -match '\[ID:\d+\]') {
         'Failed: no enabled PSA integration can add a note to an existing ticket'
     }
 

@@ -12,6 +12,16 @@ Function Invoke-ExecExtensionMapping {
   $Headers = $Request.Headers
 
 
+  foreach ($Operation in @('List', 'AddMapping', 'AutoMapping')) {
+    $Value = "$($Request.Query.$Operation)"
+    if ($Value -match '^(HaloPSA|Hudu)') {
+      return ([HttpResponseContext]@{
+          StatusCode = [HttpStatusCode]::BadRequest
+          Body       = "The $Value integration has been removed; $Operation is not available."
+        })
+    }
+  }
+
   $Table = Get-CIPPTable -TableName CippMapping
 
   if ($Request.Query.List) {

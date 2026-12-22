@@ -34,9 +34,12 @@ function Invoke-ExecExtensionsConfig {
             })
     }
 
-    # Retired integrations are never persisted, so a stale client cannot re-enable them.
-    foreach ($Retired in @('HaloPSA', 'Hudu')) {
-        $Body.PSObject.Properties.Remove($Retired)
+    $RetiredNames = @($Body.PSObject.Properties.Name | Where-Object { $_ -in @('HaloPSA', 'Hudu') })
+    if ($RetiredNames.Count -gt 0) {
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = [pscustomobject]@{ Results = "These integrations have been removed and cannot be configured: $($RetiredNames -join ', ')" }
+            })
     }
 
     $StatusCode = [HttpStatusCode]::OK

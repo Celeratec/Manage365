@@ -21,6 +21,8 @@ BeforeAll {
     . (Join-Path $Root 'CippExtensions/Public/Extension Functions/Push-CippExtensionData.ps1')
     . (Join-Path $Root 'CIPPHTTP/Public/Entrypoints/HTTP Functions/CIPP/Extensions/Invoke-ListExtensionsConfig.ps1')
     . (Join-Path $Root 'CIPPHTTP/Public/Entrypoints/HTTP Functions/CIPP/Extensions/Invoke-ExecExtensionSync.ps1')
+    . (Join-Path $Root 'CIPPHTTP/Public/Entrypoints/HTTP Functions/CIPP/Extensions/Invoke-ExecExtensionMapping.ps1')
+    . (Join-Path $Root 'CIPPHTTP/Public/Entrypoints/HTTP Functions/CIPP/Extensions/Invoke-ExecExtensionsConfig.ps1')
 }
 
 Describe 'Retired HaloPSA and Hudu integrations' {
@@ -56,6 +58,27 @@ Describe 'Retired HaloPSA and Hudu integrations' {
         $Response.Body.PSObject.Properties.Name | Should -Not -Contain 'HaloPSA'
         $Response.Body.PSObject.Properties.Name | Should -Not -Contain 'Hudu'
         $Response.Body.NinjaOne.Enabled | Should -BeTrue
+    }
+
+    It 'reports a failure for an alert whose reference names a ticket' {
+        $script:StoredConfig = '{"Gradient":{"enabled":true}}'
+        $Out = @(New-CippExtAlert -Alert ([pscustomobject]@{ AlertTitle = 't'; AlertText = 'x'; TenantId = 'c'; Reference = 'Task [ID:1528]' }))
+        @($Out | Where-Object { $_ -match '^Failed' }).Count | Should -Be 1
+    }
+
+    It 'returns 400 for retired mapping operations' -ForEach @(
+        @{ Query = @{ List = 'Hudu' } }
+        @{ Query = @{ AddMapping = 'HaloPSAFields' } }
+        @{ Query = @{ AutoMapping = 'HaloPSA' } }
+    ) {
+        $Response = Invoke-ExecExtensionMapping -Request ([pscustomobject]@{ Query = [pscustomobject]$Query; Params = @{}; Headers = @{} }) -TriggerMetadata $null
+        $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
+    }
+
+    It 'returns 400 when a save includes a retired integration' {
+        $Request = [pscustomobject]@{ Body = [pscustomobject]@{ Hudu = [pscustomobject]@{ Enabled = $true } }; Params = @{}; Headers = @{} }
+        $Response = Invoke-ExecExtensionsConfig -Request $Request -TriggerMetadata $null
+        $Response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
     }
 
     It 'returns 400 for a Hudu sync request' {
