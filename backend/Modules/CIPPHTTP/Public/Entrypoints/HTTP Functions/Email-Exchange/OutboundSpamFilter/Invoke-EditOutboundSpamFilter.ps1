@@ -23,8 +23,23 @@ Function Invoke-EditOutboundSpamFilter {
     }
 
     $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
-    foreach ($Key in $Request.Body.Keys) {
-        $ModifiedRequest.Body[$Key] = $Request.Body[$Key]
+    if ($Request.Body) {
+        if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
+            foreach ($Key in @($Request.Body.Keys)) { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] }
+        } else {
+            foreach ($Prop in $Request.Body.PSObject.Properties) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
+        }
+    }
+    if ($Request.Query) {
+        if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
+            foreach ($Key in @($Request.Query.Keys)) {
+                if (-not $ModifiedRequest.Body.ContainsKey($Key)) { $ModifiedRequest.Body[$Key] = $Request.Query[$Key] }
+            }
+        } else {
+            foreach ($Prop in $Request.Query.PSObject.Properties) {
+                if (-not $ModifiedRequest.Body.ContainsKey($Prop.Name)) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
+            }
+        }
     }
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
