@@ -188,12 +188,12 @@ describe('CippUniversalSearchV2 keyboard selection', () => {
     const user = userEvent.setup()
     renderWithProviders(<CippUniversalSearchV2 defaultSearchType="Pages" />)
 
-    await user.type(screen.getByPlaceholderText(/search pages/i), 'halo psa')
+    await user.type(screen.getByPlaceholderText(/search pages/i), 'passwordpusher')
     expect(await screen.findAllByRole('menuitem')).toHaveLength(1)
 
     await user.keyboard('{Enter}')
 
-    expect(routerState.push).toHaveBeenCalledWith('/cipp/integrations/configure?id=HaloPSA', undefined, {
+    expect(routerState.push).toHaveBeenCalledWith('/cipp/integrations/configure?id=PWPush', undefined, {
       shallow: true,
     })
   })
