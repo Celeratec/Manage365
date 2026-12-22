@@ -196,8 +196,6 @@ ENV BUILD_DATE=$BUILD_DATE
 # Pre-built modules — rarely change, cached layers (ordered first)
 COPY backend/Modules/AzBobbyTables  /app/API/Modules/AzBobbyTables/
 COPY backend/Modules/DNSHealth      /app/API/Modules/DNSHealth/
-COPY backend/Modules/HuduAPI        /app/API/Modules/HuduAPI/
-
 # Backend support directories
 # --chown: the app user owns Config/ so CRAFT can write Config/function-permissions.json
 # at startup (non-root distroless) and CIPP modules read it back from the same path.

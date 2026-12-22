@@ -90,20 +90,6 @@ const Page = () => {
     ...syncQuery,
   });
 
-  const [haloTestTicketQuery, setHaloTestTicketQuery] = useState({ url: "", waiting: false, queryKey: "" });
-  const actionHaloTestTicketResults = ApiGetCall({
-    ...haloTestTicketQuery,
-  });
-  const handleHaloTestTicket = () => {
-    if (haloTestTicketQuery.waiting) {
-      actionHaloTestTicketResults.refetch();
-    }
-    setHaloTestTicketQuery({
-      url: "/api/ExecHaloPSATestTicket",
-      waiting: true,
-      queryKey: `ExecHaloPSATestTicket-${router.query.id}`,
-    });
-  };
   const clearHIBPKey = ApiPostCall({
     relatedQueryKeys: ["Integrations"],
   });
@@ -226,24 +212,6 @@ const Page = () => {
                   </Button>
                 </Box>
               )}
-              {extension?.id === "HaloPSA" && (
-                <Box>
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    onClick={() => handleHaloTestTicket()}
-                    disabled={
-                      actionHaloTestTicketResults?.isLoading ||
-                      integrations?.data?.HaloPSA?.Enabled !== true
-                    }
-                  >
-                    <SvgIcon fontSize="small" style={{ marginRight: "8" }}>
-                      <CippIcons.BeakerIcon />
-                    </SvgIcon>
-                    Create Test Ticket
-                  </Button>
-                </Box>
-              )}
               {extension?.id === "HIBP" && (
                 <Box>
                   <Button
@@ -278,7 +246,6 @@ const Page = () => {
             </Stack>
             <CippApiResults apiObject={actionTestResults} />
             <CippApiResults apiObject={actionSyncResults} />
-            <CippApiResults apiObject={actionHaloTestTicketResults} />
             <CippApiResults apiObject={clearHIBPKey} />
             {router.query.id === "cippapi" && <McpFeatureDisabledAlert sx={{ mb: 2 }} />}
             {router.query.id === "cippapi" && mcpAuth.data?.Results?.ResourceConflict && (

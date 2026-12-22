@@ -36,22 +36,11 @@ function Invoke-ExecExtensionsConfig {
         }
 
         $ScheduleParameters = @{}
-        if ($Body.Hudu.NextSync) {
-            #parse unixtime for addedtext
-            $Timestamp = [datetime]::UnixEpoch.AddSeconds([int]$Body.Hudu.NextSync).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-            $ScheduleParameters = @{
-                Reschedule = $true
-                NextSync   = $Body.Hudu.NextSync
-                Extensions = 'Hudu'
-            }
-            $AddedText = " Next sync will be at $Timestamp."
-            $Body.Hudu.NextSync = ''
-        }
 
         # Each top-level key that carries a new APIKey becomes the Key Vault secret name, so only known
         # extension names may be written; anything else could overwrite RefreshToken, ApplicationSecret,
         # SAM certificate or per-tenant refresh-token secrets.
-        $AllowedExtensionSecretNames = @('Sherweb', 'Pax8', 'Gradient', 'HaloPSA', 'NinjaOne', 'Hudu', 'PWPush', 'HIBP', 'CFZTNA', 'GitHub')
+        $AllowedExtensionSecretNames = @('Sherweb', 'Pax8', 'Gradient', 'NinjaOne', 'PWPush', 'HIBP', 'CFZTNA', 'GitHub')
         $RejectedSecretNames = @($Body.PSObject.Properties.Name | Where-Object {
                 $Body.$_.APIKey -and $Body.$_.APIKey -ne 'SentToKeyVault' -and $AllowedExtensionSecretNames -notcontains $_
             })

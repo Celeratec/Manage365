@@ -27252,9 +27252,6 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "Hudu",
-                "HuduFields",
                 "NinjaOne",
                 "NinjaOneFields"
               ]
@@ -27268,8 +27265,6 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "Hudu",
                 "NinjaOne"
               ]
             }
@@ -27281,24 +27276,10 @@
             "schema": {
               "type": "string",
               "enum": [
-                "HaloPSA",
-                "HaloPSAFields",
-                "HaloPSARequestSources",
-                "Hudu",
-                "HuduFields",
                 "NinjaOne",
                 "NinjaOneFields",
                 "PWPushFields"
               ]
-            }
-          },
-          {
-            "name": "TicketType",
-            "in": "query",
-            "description": "Outcomes and priorities are scoped to a ticket type. The settings page sends the ticket type currently selected in the form so the lists follow the dropdown; without it both fall back to whatever ticket type was last saved. @() on each: PowerShell unrolls single-element output, so a ticket type with one outcome (or a lookup that answers with a single explanatory row) would otherwise serialise as a bare object and break callers that expect a list.",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -27463,7 +27444,6 @@
               "type": "string",
               "enum": [
                 "Gradient",
-                "Hudu",
                 "NinjaOne"
               ]
             }
@@ -27525,7 +27505,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: HaloPSA, Gradient, NinjaOne, PWPush, Hudu, Sherweb, HIBP or GitHub.",
+        "description": "Tests the stored credentials for a configured third-party integration and reports whether CIPP can connect. extensionName selects which one: Gradient, NinjaOne, PWPush, Sherweb, HIBP or GitHub.",
         "parameters": [
           {
             "name": "extensionName",
@@ -27537,9 +27517,7 @@
                 "CIPP-API",
                 "GitHub",
                 "Gradient",
-                "HaloPSA",
                 "HIBP",
-                "Hudu",
                 "NinjaOne",
                 "PWPush",
                 "Sherweb"
@@ -30645,60 +30623,6 @@
           }
         ],
         "x-cipp-role": "Exchange.Group.ReadWrite"
-      }
-    },
-    "/api/ExecHaloPSATestTicket": {
-      "post": {
-        "summary": "Create a HaloPSA test ticket so admins can check the integration works without waiting\nfor a real alert to fire. Covers auth, tenant mapping, ticket type and default priority.\n\nCalls New-HaloPSATicket directly rather than going through Send-CIPPAlert, so the parts\nthat live in the alert pipeline - the [CIPP] title prefix and per-user ticket linking -\nare not exercised here.",
-        "operationId": "ExecHaloPSATestTicket",
-        "tags": [
-          "CIPP > Extensions"
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {}
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "description": "Derived from the fields the endpoint selects onto each record. The response may carry more; these are the ones known to exist.",
-                  "properties": {
-                    "Results": {
-                      "x-cipp-field-source": "backend"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "CIPP.Extension.ReadWrite",
-        "x-cipp-any-tenant": true
       }
     },
     "/api/ExecHideFromGAL": {
@@ -63761,7 +63685,7 @@
         "tags": [
           "CIPP > Extensions"
         ],
-        "description": "Lists the current CIPP extension configuration, including settings for HaloPSA, NinjaOne, Hudu, and other integrations.",
+        "description": "Lists the current CIPP extension configuration, including settings for NinjaOne and other integrations.",
         "responses": {
           "200": {
             "description": "Success",
@@ -66483,73 +66407,6 @@
         ],
         "x-cipp-role": "Identity.User.Read",
         "x-cipp-tenant-group": true
-      }
-    },
-    "/api/ListHaloClients": {
-      "get": {
-        "summary": "ListHaloClients",
-        "operationId": "ListHaloClients",
-        "tags": [
-          "CIPP > Extensions"
-        ],
-        "description": "Lists client records from the configured HaloPSA instance for tenant mapping purposes.",
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "description": "Derived from the fields written into the storage table it reads, and the fields the endpoint selects onto each record. Fields taken from the storage writers may be omitted by this endpoint, and the response may carry computed fields not listed here.",
-                    "properties": {
-                      "config": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "ETag": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "label": {
-                        "x-cipp-field-source": "backend"
-                      },
-                      "PartitionKey": {
-                        "x-cipp-field-source": "storage"
-                      },
-                      "RowKey": {
-                        "x-cipp-field-source": "storage"
-                      },
-                      "Timestamp": {
-                        "type": "string",
-                        "x-cipp-field-source": "storage"
-                      },
-                      "value": {
-                        "x-cipp-field-source": "backend"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "CIPP.Extension.Read"
       }
     },
     "/api/ListHistoricalSearches": {

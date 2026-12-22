@@ -93,11 +93,9 @@ function Start-CIPPStatsTimer {
             DeployedApps           = $deployedApps
             CustomReportCount      = $CustomReportCount
             CIPPAPI                = $RawExt.CIPPAPI.Enabled
-            Hudu                   = $RawExt.Hudu.Enabled
             Sherweb                = $RawExt.Sherweb.Enabled
             Gradient               = $RawExt.Gradient.Enabled
             NinjaOne               = $RawExt.NinjaOne.Enabled
-            haloPSA                = $RawExt.haloPSA.Enabled
             HIBP                   = $RawExt.HIBP.Enabled
             PWPush                 = $RawExt.PWPush.Enabled
             CFZTNA                 = $RawExt.CFZTNA.Enabled
