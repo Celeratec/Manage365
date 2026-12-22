@@ -18,6 +18,22 @@ function Invoke-ExecExtensionsConfig {
 
 
     $Body = [PSCustomObject]$Request.Body
+
+    # Each top-level key that carries a new APIKey becomes the Key Vault secret name, so only known
+    # extension names may be written; anything else could overwrite RefreshToken, ApplicationSecret,
+    # SAM certificate or per-tenant refresh-token secrets.
+    $AllowedExtensionSecretNames = @('Sherweb', 'Pax8', 'Gradient', 'NinjaOne', 'PWPush', 'HIBP', 'CFZTNA', 'GitHub')
+    $RejectedSecretNames = @($Body.PSObject.Properties.Name | Where-Object {
+            $Body.$_.APIKey -and $Body.$_.APIKey -ne 'SentToKeyVault' -and $AllowedExtensionSecretNames -notcontains $_
+        })
+    if ($RejectedSecretNames.Count -gt 0) {
+        Write-LogMessage -headers $Headers -API $APIName -tenant 'Global' -message "Blocked extension API key write to non-extension secret name(s): $($RejectedSecretNames -join ', ')" -Sev 'Alert'
+        return ([HttpResponseContext]@{
+                StatusCode = [HttpStatusCode]::BadRequest
+                Body       = [pscustomobject]@{ Results = "API keys can only be stored for known extensions; refused: $($RejectedSecretNames -join ', ')" }
+            })
+    }
+
     $StatusCode = [HttpStatusCode]::OK
     $Results = try {
         # Check if NinjaOne URL is set correctly and the instance has at least version 5.6
@@ -36,18 +52,6 @@ function Invoke-ExecExtensionsConfig {
         }
 
         $ScheduleParameters = @{}
-
-        # Each top-level key that carries a new APIKey becomes the Key Vault secret name, so only known
-        # extension names may be written; anything else could overwrite RefreshToken, ApplicationSecret,
-        # SAM certificate or per-tenant refresh-token secrets.
-        $AllowedExtensionSecretNames = @('Sherweb', 'Pax8', 'Gradient', 'NinjaOne', 'PWPush', 'HIBP', 'CFZTNA', 'GitHub')
-        $RejectedSecretNames = @($Body.PSObject.Properties.Name | Where-Object {
-                $Body.$_.APIKey -and $Body.$_.APIKey -ne 'SentToKeyVault' -and $AllowedExtensionSecretNames -notcontains $_
-            })
-        if ($RejectedSecretNames.Count -gt 0) {
-            Write-LogMessage -headers $Headers -API $APIName -tenant 'Global' -message "Blocked extension API key write to non-extension secret name(s): $($RejectedSecretNames -join ', ')" -Sev 'Alert'
-            throw "API keys can only be stored for known extensions; refused: $($RejectedSecretNames -join ', ')"
-        }
 
         $Table = Get-CIPPTable -TableName Extensionsconfig
         foreach ($APIKey in $Body.PSObject.Properties.Name) {

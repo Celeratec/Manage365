@@ -62,6 +62,7 @@ Describe 'Extension API key secret names' {
             Body    = $Body
         }
         $response = Invoke-ExecExtensionsConfig -Request $request
+        $response.StatusCode | Should -Be ([System.Net.HttpStatusCode]::BadRequest)
         $response.Body.Results | Should -BeLike '*only be stored for known extensions*'
         $script:SecretWrites | Should -BeNullOrEmpty
         $script:SavedConfig | Should -BeNullOrEmpty
