@@ -28,20 +28,87 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.24.0"
-          cache: yarn
-          cache-dependency-path: frontend/yarn.lock
 
       - name: yarn audit (prod dependencies, high+)
         working-directory: frontend
-        # Yarn v1 exit codes are a bitfield: 1 info, 2 low, 4 moderate, 8 high,
-        # 16 critical. Fail only when high/critical bits are set (8|16=24), or
-        # when the exit code is >= 32 (network/registry/unexpected failures).
+        # Yarn v1 exit codes are a severity bitfield (1 info … 16 critical), but
+        # rc=1 also collides with generic CLI/network failures. Parse --json
+        # NDJSON and fail closed unless a valid auditSummary is present with
+        # zero high/critical findings (and no type===error / parse failures).
         run: |
+          set -e
+          tmp="$(mktemp)"
+          trap 'rm -f "$tmp"' EXIT
           set +e
           rc=0
-          yarn audit --groups dependencies --level high || rc=$?
+          yarn audit --groups dependencies --level high --json >"$tmp" || rc=$?
           set -e
-          if [ $((rc & 24)) -ne 0 ] || [ "$rc" -ge 32 ]; then
-            echo "High/critical prod advisories found (exit $rc)"
-            exit 1
-          fi
+          AUDIT_RC="$rc" AUDIT_JSON="$tmp" node -e '
+          const fs = require("fs");
+          const rc = Number(process.env.AUDIT_RC);
+          const raw = fs.readFileSync(process.env.AUDIT_JSON, "utf8");
+          const lines = raw.split(/\r?\n/);
+          let summary = null;
+          let hadError = false;
+          const highCritical = [];
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            let obj;
+            try {
+              obj = JSON.parse(line);
+            } catch (err) {
+              console.error("Fail-closed: invalid JSON line from yarn audit");
+              console.error(line.slice(0, 200));
+              process.exit(1);
+            }
+            if (obj.type === "error") {
+              hadError = true;
+              console.error("Fail-closed: yarn audit error record:", obj.data || obj);
+            }
+            if (obj.type === "auditSummary") {
+              summary = obj.data && obj.data.vulnerabilities ? obj.data : null;
+            }
+            if (obj.type === "auditAdvisory") {
+              const adv = (obj.data && obj.data.advisory) || {};
+              const severity = String(adv.severity || "").toLowerCase();
+              if (severity === "high" || severity === "critical") {
+                highCritical.push({
+                  title: adv.title || "(no title)",
+                  module: adv.module_name || "(unknown)",
+                  severity,
+                  url: adv.url || "",
+                  id: adv.id != null ? String(adv.id) : "",
+                });
+              }
+            }
+          }
+
+          if (hadError) {
+            process.exit(1);
+          }
+          if (!summary || !summary.vulnerabilities) {
+            console.error("Fail-closed: missing auditSummary from yarn audit (rc=" + rc + ")");
+            process.exit(1);
+          }
+
+          const vulns = summary.vulnerabilities;
+          const high = Number(vulns.high) || 0;
+          const critical = Number(vulns.critical) || 0;
+          const bitmaskFail = (rc & 24) !== 0 || rc >= 32;
+          const countFail = high > 0 || critical > 0;
+
+          if (countFail || bitmaskFail) {
+            console.error("High/critical prod advisories: high=" + high + " critical=" + critical + " (rc=" + rc + ")");
+            for (const a of highCritical) {
+              console.error(
+                "- [" + a.severity + "] " + a.module + ": " + a.title +
+                  (a.id ? " (id=" + a.id + ")" : "") +
+                  (a.url ? " " + a.url : "")
+              );
+            }
+            process.exit(1);
+          }
+
+          process.exit(0);
+          '
