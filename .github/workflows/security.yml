@@ -1,0 +1,47 @@
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: yarn audit (prod, high+)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.24.0"
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: yarn audit (prod dependencies, high+)
+        working-directory: frontend
+        # Yarn v1 exit codes are a bitfield: 1 info, 2 low, 4 moderate, 8 high,
+        # 16 critical. Fail only when high/critical bits are set (8|16=24), or
+        # when the exit code is >= 32 (network/registry/unexpected failures).
+        run: |
+          set +e
+          rc=0
+          yarn audit --groups dependencies --level high || rc=$?
+          set -e
+          if [ $((rc & 24)) -ne 0 ] || [ "$rc" -ge 32 ]; then
+            echo "High/critical prod advisories found (exit $rc)"
+            exit 1
+          fi
