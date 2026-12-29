@@ -1,0 +1,103 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "allowDefault": {
+              "type": null,
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
+            },
+            "ticketNumber": {
+              "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{6,8}$"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 100000,
+                  "maximum": 99999999
+                }
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "Reason for the change."
+            },
+            "dryRun": {
+              "description": "Defaults to true. Send false to apply the change.",
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "allowDefault",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "ruleIdentity",
+      "in": "query",
+      "required": true,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "state",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "$ref": "#/components/parameters/tenantFilter"
+    },
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
+      "schema": {
+        "type": "string",
+        "pattern": "^[0-9]{6,8}$"
+      }
+    }
+  ]
+}

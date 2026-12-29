@@ -6,7 +6,7 @@ function Test-CIPPOutboundSpamFilterInput {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $false)]
-        [string]$Name,
+        $Name,
         
         [Parameter(Mandatory = $false)]
         [string]$Identity,
@@ -42,6 +42,16 @@ function Test-CIPPOutboundSpamFilterInput {
         [string[]]$AcceptedDomains
     )
     
+    if ($Name -is [System.Collections.IList]) {
+        if ($Name.Count -ne 1 -or $Name[0] -isnot [string] -or [string]::IsNullOrWhiteSpace($Name[0])) {
+            return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
+        }
+        $Name = $Name[0]
+    }
+    if ($null -ne $Name -and ($Name -isnot [string] -or ($Name.Length -gt 0 -and [string]::IsNullOrWhiteSpace($Name)))) {
+        return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
+    }
+
     if ($Name) {
         if ($Name.Length -eq 0 -or $Name.Length -gt 256) {
             return [pscustomobject]@{ Ok = $false; Message = 'Name must be 1 to 256 characters.' }
@@ -66,43 +76,29 @@ function Test-CIPPOutboundSpamFilterInput {
         }
     }
     
-    if ($null -ne $RecipientLimitExternalPerHour) {
-        if ($RecipientLimitExternalPerHour -isnot [int]) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be an integer.' }
-        }
-        if ($RecipientLimitExternalPerHour -lt 0 -or $RecipientLimitExternalPerHour -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be between 0 and 10000.' }
-        }
+    $NumericFields = [ordered]@{
+        RecipientLimitExternalPerHour = $RecipientLimitExternalPerHour
+        RecipientLimitInternalPerHour = $RecipientLimitInternalPerHour
+        RecipientLimitPerDay          = $RecipientLimitPerDay
+        Priority                      = $Priority
     }
-    
-    if ($null -ne $RecipientLimitInternalPerHour) {
-        if ($RecipientLimitInternalPerHour -isnot [int]) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be an integer.' }
+    foreach ($Field in $NumericFields.Keys) {
+        $Value = $NumericFields[$Field]
+        if ($null -eq $Value) { continue }
+
+        # JSON numbers arrive as Int64; numeric strings are accepted too.
+        $Parsed = 0
+        $IsInteger = ($Value -is [int] -or $Value -is [long] -or $Value -is [string]) -and
+            "$Value" -match '^[+-]?[0-9]+$' -and [int]::TryParse("$Value", [ref]$Parsed)
+        if (-not $IsInteger) {
+            return [pscustomobject]@{ Ok = $false; Message = "$Field must be an integer." }
         }
-        if ($RecipientLimitInternalPerHour -lt 0 -or $RecipientLimitInternalPerHour -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be between 0 and 10000.' }
-        }
-    }
-    
-    if ($null -ne $RecipientLimitPerDay) {
-        if ($RecipientLimitPerDay -isnot [int]) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be an integer.' }
-        }
-        if ($RecipientLimitPerDay -lt 0 -or $RecipientLimitPerDay -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be between 0 and 10000.' }
-        }
-    }
-    
-    if ($null -ne $Priority) {
-        if ($Priority -isnot [int]) {
-            $Parsed = 0
-            if (-not [int]::TryParse("$Priority", [ref]$Parsed)) {
-                return [pscustomobject]@{ Ok = $false; Message = 'Priority must be an integer.' }
+        if ($Field -eq 'Priority') {
+            if ($Parsed -lt 0) {
+                return [pscustomobject]@{ Ok = $false; Message = 'Priority must be 0 or greater.' }
             }
-            $Priority = $Parsed
-        }
-        if ($Priority -lt 0) {
-            return [pscustomobject]@{ Ok = $false; Message = 'Priority must be 0 or greater.' }
+        } elseif ($Parsed -lt 0 -or $Parsed -gt 10000) {
+            return [pscustomobject]@{ Ok = $false; Message = "$Field must be between 0 and 10000." }
         }
     }
     

@@ -69,6 +69,133 @@ Describe 'Guarded write envelope' {
         $Explicit.DryRun | Should -BeFalse
     }
 
+    It 'rejects a <Case> ticket with 400' -ForEach @(
+        @{ Case = 'single-element array'; Value = @('3275215') }
+        @{ Case = 'multi-element array'; Value = @('3275215', '3275216') }
+        @{ Case = 'non-ASCII digit'; Value = '٣٢٧٥٢١٥' }
+        @{ Case = 'trailing newline'; Value = "3275215`n" }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'ticketNumber must be 6 to 8 digits.'
+    }
+
+    It 'accepts a valid JObject body' {
+        $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215"}')
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeTrue
+        $Result.Ticket | Should -Be '3275215'
+        $Result.Tenant | Should -Be 'contoso.onmicrosoft.com'
+    }
+
+    It 'returns 400 when the body cannot be read' {
+        $Unreadable = [pscustomobject]@{}
+        $Unreadable | Add-Member -MemberType ScriptMethod -Name ToString -Value { throw 'unreadable' } -Force
+        $Request = @{ Body = @{ tenantFilter = $Unreadable; ticketNumber = '3275215' }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'Request body is invalid.'
+    }
+
+    It 'honors <Key> in a <Kind> body without -DefaultDryRun' -ForEach @(
+        @{ Kind = 'JObject'; Key = 'DryRun' }
+        @{ Kind = 'JObject'; Key = 'whatIf' }
+        @{ Kind = 'JObject'; Key = 'PREVIEW' }
+        @{ Kind = 'Dictionary'; Key = 'DryRun' }
+        @{ Kind = 'Dictionary'; Key = 'whatIf' }
+        @{ Kind = 'Dictionary'; Key = 'PREVIEW' }
+    ) {
+        if ($Kind -eq 'JObject') {
+            $Body = [Newtonsoft.Json.Linq.JObject]::Parse("{`"tenantFilter`":`"contoso.onmicrosoft.com`",`"ticketNumber`":`"3275215`",`"$Key`":true}")
+        } else {
+            $Body = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $Body['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $Body['ticketNumber'] = '3275215'
+            $Body[$Key] = $true
+        }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeTrue
+        $Result.WhatIf | Should -BeTrue
+    }
+
+    It 'fails closed with 400 when a <Kind> body has conflicting casings of dryRun' -ForEach @(
+        @{ Kind = 'JObject' }
+        @{ Kind = 'Dictionary' }
+    ) {
+        if ($Kind -eq 'JObject') {
+            $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","dryRun":true,"DryRun":false}')
+        } else {
+            $Body = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $Body['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $Body['ticketNumber'] = '3275215'
+            $Body['dryRun'] = $true
+            $Body['DryRun'] = $false
+        }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+    }
+
+    It 'rejects <Case> <Key> with 400' -ForEach @(
+        @{ Key = 'dryRun'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'WhatIf'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'PREVIEW'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'dryRun'; Case = 'a single-element array'; Value = @($false) }
+        @{ Key = 'dryRun'; Case = 'an empty array'; Value = @() }
+        @{ Key = 'dryRun'; Case = 'a hashtable'; Value = @{} }
+        @{ Key = 'dryRun'; Case = 'an object'; Value = [pscustomobject]@{} }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; $Key = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
+    It 'rejects a PSCustomObject dryRun array starting with an empty string' {
+        $Body = '{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","dryRun":["",true]}' | ConvertFrom-Json
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
+    It 'rejects a JArray dryRun with 400' {
+        $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","DryRun":["",true]}')
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+
+        $Raw = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; dryRun = [Newtonsoft.Json.Linq.JArray]::Parse('["",true]') }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Raw; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
+    It 'ignores <Key> in the query string' -ForEach @(
+        @{ Key = 'dryRun' }
+        @{ Key = 'WhatIf' }
+        @{ Key = 'preview' }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215' }; Query = @{ $Key = 'false' }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
+        $Result.Ok | Should -BeTrue
+        $Result.DryRun | Should -BeTrue
+    }
+
+    It 'rejects <Case> dryRun with 400' -ForEach @(
+        @{ Case = 'whitespace'; Value = '   ' }
+        @{ Case = 'multi-element array'; Value = @($false, $true) }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; dryRun = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
     It 'returns 429 after 10 writes for the same tenant in a minute' {
         $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; TicketNumber = '327521' }; Headers = @{} }
         foreach ($Index in 1..10) { (Test-CIPPGuardedWriteRequest -Request $Request -IsWrite).Ok | Should -BeTrue }
@@ -357,6 +484,49 @@ Describe 'ExecGraphWrite endpoint integration' {
         }
         Mock -CommandName Add-CIPPGuardedWriteAudit -MockWith { 'audit-123' }
         Mock -CommandName Write-LogMessage -MockWith { }
+    }
+
+    Context 'with the real gate' {
+        BeforeAll {
+            . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1')
+            $script:RealGate = ${function:Test-CIPPGuardedWriteRequest}
+        }
+        BeforeEach {
+            $script:CIPPGuardedWriteHits = [System.Collections.Generic.List[object]]::new()
+            Mock -CommandName Test-CIPPGuardedWriteRequest -MockWith {
+                & $script:RealGate -Request $Request -IsWrite:$IsWrite -DefaultDryRun:$DefaultDryRun
+            }
+            $script:GraphBody = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $script:GraphBody['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $script:GraphBody['ticketNumber'] = '3282531'
+            $script:GraphBody['Method'] = 'PATCH'
+            $script:GraphBody['Path'] = 'policies/authorizationPolicy'
+            $script:GraphBody['ApiVersion'] = 'v1.0'
+            $script:GraphBody['Body'] = @{ allowedToUseSSPR = $false }
+            $script:GraphRequest = @{ Body = $script:GraphBody; Headers = @{}; Params = @{ CIPPEndpoint = 'ExecGraphWrite' } }
+        }
+
+        It 'does not write when a case-sensitive body sets DryRun' {
+            $script:GraphBody['DryRun'] = $true
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 200
+            $Result.Body.Status | Should -Be 'DryRun'
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 0 -Exactly
+        }
+
+        It 'does not write when dryRun is an array starting with an empty string' {
+            $script:GraphBody['dryRun'] = @('', $true)
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 400
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 0 -Exactly
+        }
+
+        It 'writes when the body sets dryRun to false' {
+            $script:GraphBody['dryRun'] = $false
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 200
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 1 -Exactly
+        }
     }
 
     It 'dryRun true on PATCH policies/authorizationPolicy calls GET only with delegated auth, no PATCH' {

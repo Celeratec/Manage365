@@ -1,0 +1,174 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "Name": {
+              "type": "string",
+              "items": null,
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "Policy and rule name. An array holding exactly one non-empty string is also accepted."
+            },
+            "From": {
+              "type": "string",
+              "description": "Sender addresses the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "SenderDomainIs": {
+              "type": "string",
+              "description": "Sender domains the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "FromMemberOf": {
+              "type": "string",
+              "description": "Sender groups the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "AutoForwardingMode": {
+              "type": "string",
+              "enum": ["Automatic", "On", "Off"],
+              "description": "Hosted outbound spam filter autoforwarding mode."
+            },
+            "selectedTenants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Tenant default domain name."
+                  }
+                },
+                "required": [
+                  "value"
+                ]
+              }
+            },
+            "allowExternalForwarding": {
+              "type": "boolean",
+              "description": "Required confirmation when AutoForwardingMode is On or Automatic, or when notify/BCC recipients are external."
+            },
+            "RecipientLimitExternalPerHour": {
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?[0-9]+$"
+                }
+              ]
+            },
+            "RecipientLimitInternalPerHour": {
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?[0-9]+$"
+                }
+              ]
+            },
+            "RecipientLimitPerDay": {
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?[0-9]+$"
+                }
+              ]
+            },
+            "Priority": {
+              "type": null,
+              "description": "Integer of 0 or greater, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?[0-9]+$"
+                }
+              ]
+            },
+            "ticketNumber": {
+              "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{6,8}$"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 100000,
+                  "maximum": 99999999
+                }
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "Reason for the change."
+            },
+            "dryRun": {
+              "description": "Defaults to true. Send false to apply the change.",
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "allowExternalForwarding",
+      "in": "query",
+      "required": false,
+      "description": "Confirmation for external forwarding. A false value here or in the body denies the confirmation.",
+      "schema": {
+        "type": "string",
+        "enum": ["true", "false", "1", "0"]
+      }
+    },
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
+      "schema": {
+        "type": "string",
+        "pattern": "^[0-9]{6,8}$"
+      }
+    }
+  ]
+}

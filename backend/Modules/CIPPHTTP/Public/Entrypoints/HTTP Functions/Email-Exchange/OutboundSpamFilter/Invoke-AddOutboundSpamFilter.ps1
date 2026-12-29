@@ -10,6 +10,9 @@ Function Invoke-AddOutboundSpamFilter {
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
 
+    # Normalize Body and Query once so every read below sees plain values, including JObject bodies.
+    $Request = ConvertTo-CIPPOutboundSpamFilterRequest -Request $Request
+
     $APIName = $Request.Params.CIPPEndpoint
     $Headers = $Request.Headers
 
@@ -20,7 +23,11 @@ Function Invoke-AddOutboundSpamFilter {
         }
     }
 
-    $Tenants = ($Request.body.selectedTenants).value
+    if ($Request.HasConflictingKeys) {
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Request body is invalid.'; Status = 'Failed' } }
+    }
+
+    $Tenants = ($Request.Body.selectedTenants).value
 
     $AllowedTenants = Test-CippAccess -Request $Request -TenantList
     if ($AllowedTenants -ne 'AllTenants') {
@@ -29,14 +36,15 @@ Function Invoke-AddOutboundSpamFilter {
         $Tenants = $Tenants | Where-Object { $_ -in $AllowedTenantList.defaultDomainName }
     }
 
-    if (-not $Request.Body.Name) {
+    $PolicyName = $Request.Body.Name
+    if ($null -eq $PolicyName -or ($PolicyName -is [string] -and [string]::IsNullOrWhiteSpace($PolicyName))) {
         return ([HttpResponseContext]@{
             StatusCode = [HttpStatusCode]::BadRequest
             Body       = @{Results = 'Name is required' }
         })
     }
 
-    $ValidationResult = Test-CIPPOutboundSpamFilterInput -Name $Request.Body.Name `
+    $ValidationResult = Test-CIPPOutboundSpamFilterInput -Name $PolicyName `
         -RecipientLimitExternalPerHour $Request.Body.RecipientLimitExternalPerHour `
         -RecipientLimitInternalPerHour $Request.Body.RecipientLimitInternalPerHour `
         -RecipientLimitPerDay $Request.Body.RecipientLimitPerDay `
@@ -51,6 +59,7 @@ Function Invoke-AddOutboundSpamFilter {
             Body       = @{Results = $ValidationResult.Message }
         })
     }
+    if ($PolicyName -is [System.Collections.IList]) { $PolicyName = $PolicyName[0] }
 
     if ($Request.Body.AutoForwardingMode -and $Request.Body.AutoForwardingMode -notin @('Automatic', 'On', 'Off')) {
         return ([HttpResponseContext]@{
@@ -82,36 +91,17 @@ Function Invoke-AddOutboundSpamFilter {
     }
 
     $Failed = 0
+    $GateFailures = 0
+    $GateFailure = $null
     $Result = foreach ($TenantFilter in $tenants) {
         try {
-            $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
-            if ($Request.Body) {
-                if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
-                    # The loop tenant is authoritative: a body tenantFilter must not replace it.
-                    foreach ($Key in @($Request.Body.Keys)) {
-                        if ($Key -notin @('selectedTenants', 'tenantFilter')) { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] }
-                    }
-                } else {
-                    foreach ($Prop in $Request.Body.PSObject.Properties) {
-                        if ($Prop.Name -notin @('selectedTenants', 'tenantFilter')) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
-                    }
-                }
-            }
-            if ($Request.Query) {
-                if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
-                    foreach ($Key in @($Request.Query.Keys)) {
-                        if (-not $ModifiedRequest.Body.ContainsKey($Key)) { $ModifiedRequest.Body[$Key] = $Request.Query[$Key] }
-                    }
-                } else {
-                    foreach ($Prop in $Request.Query.PSObject.Properties) {
-                        if (-not $ModifiedRequest.Body.ContainsKey($Prop.Name)) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
-                    }
-                }
-            }
+            $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter -ExcludeKeys 'selectedTenants'
 
             $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
             if (-not $Gate.Ok) {
                 $Failed++
+                $GateFailures++
+                $GateFailure = $Gate
                 "Tenant ${TenantFilter}: $($Gate.Message)"
                 continue
             }
@@ -152,7 +142,7 @@ Function Invoke-AddOutboundSpamFilter {
             }
 
             $AllowExternalForwarding = $false
-            $AllowExternalForwardingRaw = $ModifiedRequest.Body.allowExternalForwarding
+            $AllowExternalForwardingRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowExternalForwarding -BodyValue $Request.Body.allowExternalForwarding
             if ($null -ne $AllowExternalForwardingRaw -and "$AllowExternalForwardingRaw" -ne '') {
                 if ("$AllowExternalForwardingRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
                     $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $ModifiedRequest.Body -DryRun $Gate.WhatIf -Result 'allowExternalForwarding must be true or false.'
@@ -174,19 +164,19 @@ Function Invoke-AddOutboundSpamFilter {
 
             if ($Gate.WhatIf) {
                 $WhatIfPlan = @(
-                    [PSCustomObject]@{ Cmdlet = 'New-HostedOutboundSpamFilterPolicy'; Parameters = @{ Name = $Request.Body.Name } }
-                    [PSCustomObject]@{ Cmdlet = 'New-HostedOutboundSpamFilterRule'; Parameters = @{ Name = $Request.Body.Name } }
+                    [PSCustomObject]@{ Cmdlet = 'New-HostedOutboundSpamFilterPolicy'; Parameters = @{ Name = $PolicyName } }
+                    [PSCustomObject]@{ Cmdlet = 'New-HostedOutboundSpamFilterRule'; Parameters = @{ Name = $PolicyName } }
                 )
                 $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $ModifiedRequest.Body -Before $null -DryRun $true -Result 'DryRun'
                 "Tenant ${TenantFilter}: Dry run completed. Would create policy and rule. AuditId: $AuditId"
                 continue
             }
 
-            $PolicyParams = @{ Name = $Request.Body.Name }
+            $PolicyParams = @{ Name = $PolicyName }
             if ($Request.Body.AutoForwardingMode) { $PolicyParams.AutoForwardingMode = $Request.Body.AutoForwardingMode }
-            if ($null -ne $Request.Body.RecipientLimitExternalPerHour) { $PolicyParams.RecipientLimitExternalPerHour = $Request.Body.RecipientLimitExternalPerHour }
-            if ($null -ne $Request.Body.RecipientLimitInternalPerHour) { $PolicyParams.RecipientLimitInternalPerHour = $Request.Body.RecipientLimitInternalPerHour }
-            if ($null -ne $Request.Body.RecipientLimitPerDay) { $PolicyParams.RecipientLimitPerDay = $Request.Body.RecipientLimitPerDay }
+            if ($null -ne $Request.Body.RecipientLimitExternalPerHour) { $PolicyParams.RecipientLimitExternalPerHour = [int]$Request.Body.RecipientLimitExternalPerHour }
+            if ($null -ne $Request.Body.RecipientLimitInternalPerHour) { $PolicyParams.RecipientLimitInternalPerHour = [int]$Request.Body.RecipientLimitInternalPerHour }
+            if ($null -ne $Request.Body.RecipientLimitPerDay) { $PolicyParams.RecipientLimitPerDay = [int]$Request.Body.RecipientLimitPerDay }
             if ($Request.Body.ActionWhenThresholdReached) { $PolicyParams.ActionWhenThresholdReached = $Request.Body.ActionWhenThresholdReached }
             if ($null -ne $Request.Body.NotifyOutboundSpam) { $PolicyParams.NotifyOutboundSpam = [bool]$Request.Body.NotifyOutboundSpam }
             if ($Request.Body.NotifyOutboundSpamRecipients) { $PolicyParams.NotifyOutboundSpamRecipients = $Request.Body.NotifyOutboundSpamRecipients }
@@ -200,7 +190,7 @@ Function Invoke-AddOutboundSpamFilter {
 
             try {
                 $RuleParams = @{
-                    Name = $Request.Body.Name
+                    Name = $PolicyName
                     HostedOutboundSpamFilterPolicy = $CreatedPolicyName
                     Enabled = if ($null -ne $Request.Body.Enabled) { [bool]$Request.Body.Enabled } else { $true }
                 }
@@ -261,6 +251,17 @@ Function Invoke-AddOutboundSpamFilter {
             Write-LogMessage -headers $Headers -API $APIName -tenant $TenantFilter -message $FailMsg -sev Error -LogData $ErrorMessage
             "Tenant ${TenantFilter}: $FailMsg"
         }
+    }
+
+    # When the ticket gate refused every tenant, report the gate's status (400 or 429).
+    if ($GateFailures -gt 0 -and $GateFailures -eq @($Tenants).Count) {
+        $ResponseHeaders = @{}
+        if ($GateFailure.StatusCode -eq 429) { $ResponseHeaders['Retry-After'] = [string]$GateFailure.RetryAfter }
+        return ([HttpResponseContext]@{
+                StatusCode = $GateFailure.StatusCode
+                Headers    = $ResponseHeaders
+                Body       = @{Results = @($Result); Status = 'Failed' }
+            })
     }
 
     return ([HttpResponseContext]@{

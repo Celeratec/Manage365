@@ -10,6 +10,9 @@ Function Invoke-ToggleOutboundSpamFilterRule {
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
 
+    # Normalize Body and Query once so every read below sees plain values, including JObject bodies.
+    $Request = ConvertTo-CIPPOutboundSpamFilterRequest -Request $Request
+
     $APIName = $Request.Params.CIPPEndpoint
     $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
     $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
@@ -22,27 +25,11 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         }
     }
 
-    $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
-    if ($Request.Body) {
-        if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
-            # tenantFilter is resolved once above; a body value must not replace it, or the gate
-            # would authorise one tenant while the Exchange calls run against another.
-            foreach ($Key in @($Request.Body.Keys)) { if ($Key -ne 'tenantFilter') { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] } }
-        } else {
-            foreach ($Prop in $Request.Body.PSObject.Properties) { if ($Prop.Name -ne 'tenantFilter') { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value } }
-        }
+    if ($Request.HasConflictingKeys) {
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Request body is invalid.'; Status = 'Failed' } }
     }
-    if ($Request.Query) {
-        if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
-            foreach ($Key in @($Request.Query.Keys)) {
-                if (-not $ModifiedRequest.Body.ContainsKey($Key)) { $ModifiedRequest.Body[$Key] = $Request.Query[$Key] }
-            }
-        } else {
-            foreach ($Prop in $Request.Query.PSObject.Properties) {
-                if (-not $ModifiedRequest.Body.ContainsKey($Prop.Name)) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
-            }
-        }
-    }
+
+    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {
@@ -67,7 +54,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         })
     }
 
-    $AllowDefaultRaw = $Request.Query.allowDefault ?? $Request.Body.allowDefault
+    $AllowDefaultRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowDefault -BodyValue $Request.Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

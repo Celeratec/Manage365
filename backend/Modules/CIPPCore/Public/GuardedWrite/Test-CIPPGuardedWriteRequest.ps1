@@ -3,10 +3,11 @@ function Test-CIPPGuardedWriteRequest {
     .SYNOPSIS
         Validates the shared ticket, tenant, and rate-limit envelope for a guarded write.
     .DESCRIPTION
-        ticketNumber must be 6 to 8 digits. dryRun accepts only real booleans, 1, and 0.
+        ticketNumber must be 6 to 8 ASCII digits. dryRun accepts only real booleans, 1, and 0.
         TicketNumber and WhatIf are accepted as the same fields. Each worker allows 100
         requests per 10 seconds per caller and 10 writes per minute per tenant. A limited
-        request returns Ok false and StatusCode 429.
+        request returns Ok false and StatusCode 429. A body that cannot be read fails closed
+        with 400 rather than throwing.
     #>
     [CmdletBinding()]
     param(
@@ -18,30 +19,68 @@ function Test-CIPPGuardedWriteRequest {
         [switch]$DefaultDryRun
     )
 
-    $Tenant = [string]($Request.Body.tenantFilter | Select-Object -First 1)
-    $Ticket = [string]($Request.Body.ticketNumber | Select-Object -First 1)
-    if ([string]::IsNullOrWhiteSpace($Ticket)) {
-        $Ticket = [string]($Request.Body.TicketNumber | Select-Object -First 1)
+    try {
+        $Source = $Request.Body
+        if ($null -ne $Source -and $Source.GetType().FullName -eq 'Newtonsoft.Json.Linq.JObject') {
+            $Source = $Source.ToString() | ConvertFrom-Json -AsHashtable -Depth 100
+        }
+
+        # Copy into a fresh case-insensitive table so no key casing can hide a field.
+        $Body = @{}
+        $Entries = [System.Collections.Generic.List[object]]::new()
+        if ($Source -is [System.Collections.IDictionary]) {
+            foreach ($Entry in $Source.GetEnumerator()) { $Entries.Add(@([string]$Entry.Key, $Entry.Value)) }
+        } elseif ($null -ne $Source -and $Source -isnot [string] -and $Source -isnot [valuetype] -and $Source -isnot [System.Collections.IEnumerable]) {
+            foreach ($Property in $Source.PSObject.Properties) { $Entries.Add(@($Property.Name, $Property.Value)) }
+        }
+        foreach ($Entry in $Entries) {
+            $Key = $Entry[0]
+            $Value = $Entry[1]
+            if ($null -ne $Value -and $Value.GetType().FullName -eq 'Newtonsoft.Json.Linq.JValue') { $Value = $Value.Value }
+            if ($Body.ContainsKey($Key)) {
+                $Existing = $Body[$Key]
+                $Same = ($null -eq $Existing -and $null -eq $Value) -or
+                    (($Existing -is [string] -or $Existing -is [valuetype]) -and ($Value -is [string] -or $Value -is [valuetype]) -and "$Existing" -ceq "$Value")
+                if (-not $Same) { throw "Conflicting values for $Key" }
+                continue
+            }
+            $Body[$Key] = $Value
+        }
+
+        $TenantRaw = $Body['tenantFilter']
+        if ($null -ne $TenantRaw -and $TenantRaw.GetType().FullName -like 'Newtonsoft.Json.Linq.*') { throw 'Unsupported tenantFilter' }
+        $Tenant = [string]($TenantRaw | Select-Object -First 1)
+        $TicketRaw = $Body['ticketNumber']
+        $Ticket = if ($TicketRaw -is [string] -or $TicketRaw -is [valuetype]) { [string]$TicketRaw } else { '' }
+        $ReasonRaw = $Body['reason']
+        if ($null -ne $ReasonRaw -and $ReasonRaw.GetType().FullName -like 'Newtonsoft.Json.Linq.*') { throw 'Unsupported reason' }
+        $Reason = [string]$ReasonRaw
+    } catch {
+        return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'Request body is invalid.' }
     }
-    $Reason = [string]$Request.Body.reason
-    if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = [string]$Request.Body.Reason }
+
     if ([string]::IsNullOrWhiteSpace($Tenant)) {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
     }
-    if ($Ticket -notmatch '^\d{6,8}$') {
+    if ($Ticket -notmatch '\A[0-9]{6,8}\z') {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
     }
 
-    $DryRunRaw = $Request.Body.dryRun
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.WhatIf }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.preview }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.Preview }
-    $WhatIf = [bool]$DefaultDryRun
-    if ($null -ne $DryRunRaw -and "$DryRunRaw" -ne '') {
-        if ("$DryRunRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
+    $DryRunText = $null
+    foreach ($Name in @('dryRun', 'WhatIf', 'preview')) {
+        $DryRunRaw = $Body[$Name]
+        if ($null -eq $DryRunRaw) { continue }
+        if ($DryRunRaw -isnot [string] -and $DryRunRaw -isnot [valuetype]) {
             return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
         }
-        $WhatIf = "$DryRunRaw" -in @('true', 'True', '1')
+        if ($null -eq $DryRunText -and "$DryRunRaw" -ne '') { $DryRunText = "$DryRunRaw" }
+    }
+    $WhatIf = [bool]$DefaultDryRun
+    if ($null -ne $DryRunText) {
+        if ($DryRunText -notin @('true', 'false', '1', '0', 'True', 'False')) {
+            return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
+        }
+        $WhatIf = $DryRunText -in @('true', 'True', '1')
     }
 
     $Caller = 'API'
