@@ -1,3 +1,7 @@
+if (-not (Get-Command -Name Get-CIPPGuardedWriteRequestValue -ErrorAction SilentlyContinue)) {
+    . (Join-Path $PSScriptRoot 'Get-CIPPGuardedWriteRequestValue.ps1')
+}
+
 function Test-CIPPGuardedWriteRequest {
     <#
     .SYNOPSIS
