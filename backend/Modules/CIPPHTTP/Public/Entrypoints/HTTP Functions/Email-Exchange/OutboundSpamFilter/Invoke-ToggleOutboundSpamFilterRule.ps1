@@ -11,9 +11,20 @@ Function Invoke-ToggleOutboundSpamFilterRule {
     param($Request, $TriggerMetadata)
 
     $APIName = $Request.Params.CIPPEndpoint
-    $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
-    $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
-    $State = $Request.Query.state ?? $Request.Body.state
+    # Query wins over Body for tenant/identity/state (same as `Query ?? Body`); body
+    # tenantFilter must not become the gated tenant while Exchange uses the query tenant.
+    $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -QueryOnly
+    if ([string]::IsNullOrWhiteSpace($TenantFilter)) {
+        $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -BodyOnly
+    }
+    $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -QueryOnly
+    if ([string]::IsNullOrWhiteSpace($RuleIdentity)) {
+        $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -BodyOnly
+    }
+    $State = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('state', 'State') -QueryOnly
+    if ([string]::IsNullOrWhiteSpace($State)) {
+        $State = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('state', 'State') -BodyOnly
+    }
 
     if (-not (Test-CIPPGuardedTenantWritesEnabled)) {
         return [HttpResponseContext]@{
@@ -22,27 +33,9 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         }
     }
 
-    $ModifiedRequest = @{ Body = @{ tenantFilter = $TenantFilter }; Headers = $Request.Headers }
-    if ($Request.Body) {
-        if ($Request.Body -is [hashtable] -or $Request.Body -is [System.Collections.IDictionary]) {
-            # tenantFilter is resolved once above; a body value must not replace it, or the gate
-            # would authorise one tenant while the Exchange calls run against another.
-            foreach ($Key in @($Request.Body.Keys)) { if ($Key -ne 'tenantFilter') { $ModifiedRequest.Body[$Key] = $Request.Body[$Key] } }
-        } else {
-            foreach ($Prop in $Request.Body.PSObject.Properties) { if ($Prop.Name -ne 'tenantFilter') { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value } }
-        }
-    }
-    if ($Request.Query) {
-        if ($Request.Query -is [hashtable] -or $Request.Query -is [System.Collections.IDictionary]) {
-            foreach ($Key in @($Request.Query.Keys)) {
-                if (-not $ModifiedRequest.Body.ContainsKey($Key)) { $ModifiedRequest.Body[$Key] = $Request.Query[$Key] }
-            }
-        } else {
-            foreach ($Prop in $Request.Query.PSObject.Properties) {
-                if (-not $ModifiedRequest.Body.ContainsKey($Prop.Name)) { $ModifiedRequest.Body[$Prop.Name] = $Prop.Value }
-            }
-        }
-    }
+    # tenantFilter is resolved once above; a body value must not replace it, or the gate
+    # would authorise one tenant while the Exchange calls run against another.
+    $ModifiedRequest = New-CIPPGuardedWriteModifiedRequest -Request $Request -TenantFilter ([string]$TenantFilter) -ExcludeBodyKeys @('tenantFilter')
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {
@@ -67,7 +60,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         })
     }
 
-    $AllowDefaultRaw = $Request.Query.allowDefault ?? $Request.Body.allowDefault
+    $AllowDefaultRaw = $ModifiedRequest.Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

@@ -1,0 +1,64 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "Name": {
+              "type": "string",
+              "description": "Policy and rule name. A single-element string array is also accepted and normalized to a string."
+            },
+            "RecipientLimitExternalPerHour": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "RecipientLimitInternalPerHour": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "RecipientLimitPerDay": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "Priority": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "ticketNumber": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "tenantFilter": {
+              "type": "string",
+              "description": "Optional; selectedTenants drives multi-tenant Add. Body tenantFilter cannot override the per-tenant gated tenant."
+            },
+            "selectedTenants": {
+              "description": "Tenants to create the policy in. Accepts [{value}] or {value:[]} shapes."
+            },
+            "allowExternalForwarding": {
+              "type": "boolean",
+              "description": "Required confirmation when AutoForwardingMode is On/Automatic or notify/BCC recipients are external."
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+      }
+    }
+  ]
+}

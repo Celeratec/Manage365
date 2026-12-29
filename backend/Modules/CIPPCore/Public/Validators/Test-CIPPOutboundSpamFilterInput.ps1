@@ -1,3 +1,46 @@
+function ConvertTo-CIPPOutboundSpamFilterInt {
+    <#
+    .SYNOPSIS
+        Parses an integer from int or numeric string for outbound spam filter limits.
+    #>
+    [CmdletBinding()]
+    param($Value)
+
+    if ($null -eq $Value -or "$Value" -eq '') {
+        return [pscustomobject]@{ Ok = $true; Value = $null }
+    }
+
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [int64]) {
+        return [pscustomobject]@{ Ok = $true; Value = [int]$Value }
+    }
+
+    $Parsed = 0
+    if ([int]::TryParse("$Value".Trim(), [ref]$Parsed)) {
+        return [pscustomobject]@{ Ok = $true; Value = $Parsed }
+    }
+
+    return [pscustomobject]@{ Ok = $false; Value = $null }
+}
+
+function ConvertTo-CIPPOutboundSpamFilterName {
+    <#
+    .SYNOPSIS
+        Accepts Name as a string or a single-element array.
+    #>
+    [CmdletBinding()]
+    param($Name)
+
+    if ($null -eq $Name) { return $null }
+
+    if ($Name -is [System.Collections.IList] -and $Name -isnot [string] -and $Name -isnot [System.Collections.IDictionary]) {
+        $Items = @($Name | Where-Object { $null -ne $_ -and "$($_)" -ne '' })
+        if ($Items.Count -eq 0) { return '' }
+        return [string]$Items[0]
+    }
+
+    return [string]$Name
+}
+
 function Test-CIPPOutboundSpamFilterInput {
     <#
     .SYNOPSIS
@@ -6,7 +49,7 @@ function Test-CIPPOutboundSpamFilterInput {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $false)]
-        [string]$Name,
+        $Name,
         
         [Parameter(Mandatory = $false)]
         [string]$Identity,
@@ -42,7 +85,8 @@ function Test-CIPPOutboundSpamFilterInput {
         [string[]]$AcceptedDomains
     )
     
-    if ($Name) {
+    $Name = ConvertTo-CIPPOutboundSpamFilterName -Name $Name
+    if ($null -ne $Name) {
         if ($Name.Length -eq 0 -or $Name.Length -gt 256) {
             return [pscustomobject]@{ Ok = $false; Message = 'Name must be 1 to 256 characters.' }
         }
@@ -66,42 +110,42 @@ function Test-CIPPOutboundSpamFilterInput {
         }
     }
     
-    if ($null -ne $RecipientLimitExternalPerHour) {
-        if ($RecipientLimitExternalPerHour -isnot [int]) {
+    if ($null -ne $RecipientLimitExternalPerHour -and "$RecipientLimitExternalPerHour" -ne '') {
+        $ParsedExternal = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitExternalPerHour
+        if (-not $ParsedExternal.Ok) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be an integer.' }
         }
-        if ($RecipientLimitExternalPerHour -lt 0 -or $RecipientLimitExternalPerHour -gt 10000) {
+        if ($ParsedExternal.Value -lt 0 -or $ParsedExternal.Value -gt 10000) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be between 0 and 10000.' }
         }
     }
     
-    if ($null -ne $RecipientLimitInternalPerHour) {
-        if ($RecipientLimitInternalPerHour -isnot [int]) {
+    if ($null -ne $RecipientLimitInternalPerHour -and "$RecipientLimitInternalPerHour" -ne '') {
+        $ParsedInternal = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitInternalPerHour
+        if (-not $ParsedInternal.Ok) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be an integer.' }
         }
-        if ($RecipientLimitInternalPerHour -lt 0 -or $RecipientLimitInternalPerHour -gt 10000) {
+        if ($ParsedInternal.Value -lt 0 -or $ParsedInternal.Value -gt 10000) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be between 0 and 10000.' }
         }
     }
     
-    if ($null -ne $RecipientLimitPerDay) {
-        if ($RecipientLimitPerDay -isnot [int]) {
+    if ($null -ne $RecipientLimitPerDay -and "$RecipientLimitPerDay" -ne '') {
+        $ParsedDay = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitPerDay
+        if (-not $ParsedDay.Ok) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be an integer.' }
         }
-        if ($RecipientLimitPerDay -lt 0 -or $RecipientLimitPerDay -gt 10000) {
+        if ($ParsedDay.Value -lt 0 -or $ParsedDay.Value -gt 10000) {
             return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be between 0 and 10000.' }
         }
     }
     
-    if ($null -ne $Priority) {
-        if ($Priority -isnot [int]) {
-            $Parsed = 0
-            if (-not [int]::TryParse("$Priority", [ref]$Parsed)) {
-                return [pscustomobject]@{ Ok = $false; Message = 'Priority must be an integer.' }
-            }
-            $Priority = $Parsed
+    if ($null -ne $Priority -and "$Priority" -ne '') {
+        $ParsedPriority = ConvertTo-CIPPOutboundSpamFilterInt -Value $Priority
+        if (-not $ParsedPriority.Ok) {
+            return [pscustomobject]@{ Ok = $false; Message = 'Priority must be an integer.' }
         }
-        if ($Priority -lt 0) {
+        if ($ParsedPriority.Value -lt 0) {
             return [pscustomobject]@{ Ok = $false; Message = 'Priority must be 0 or greater.' }
         }
     }
@@ -171,5 +215,5 @@ function Test-CIPPOutboundSpamFilterInput {
         }
     }
     
-    return [pscustomobject]@{ Ok = $true }
+    return [pscustomobject]@{ Ok = $true; Name = $Name }
 }

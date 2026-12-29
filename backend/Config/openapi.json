@@ -5312,70 +5312,54 @@
         ],
         "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation, cleanup, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ActionWhenThresholdReached": {
-                    "type": "string"
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "Enabled": {
-                    "type": "boolean"
-                  },
-                  "From": {
-                    "type": "string"
-                  },
-                  "FromMemberOf": {
-                    "type": "string"
-                  },
                   "Name": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
-                  },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "string"
-                  },
-                  "Priority": {
-                    "type": "integer"
+                    "type": "string",
+                    "description": "Policy and rule name. A single-element string array is also accepted and normalized to a string."
                   },
                   "RecipientLimitExternalPerHour": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
                   },
                   "RecipientLimitInternalPerHour": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
                   },
                   "RecipientLimitPerDay": {
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
+                  },
+                  "Priority": {
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
+                  },
+                  "ticketNumber": {
+                    "type": "string",
+                    "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+                  },
+                  "reason": {
                     "type": "string"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "tenantFilter": {
+                    "type": "string",
+                    "description": "Optional; selectedTenants drives multi-tenant Add. Body tenantFilter cannot override the per-tenant gated tenant."
                   },
                   "selectedTenants": {
-                    "type": "string"
+                    "description": "Tenants to create the policy in. Accepts [{value}] or {value:[]} shapes."
                   },
-                  "SenderDomainIs": {
-                    "type": "string"
+                  "allowExternalForwarding": {
+                    "type": "boolean",
+                    "description": "Required confirmation when AutoForwardingMode is On/Automatic or notify/BCC recipients are external."
                   }
-                },
-                "required": [
-                  "Name"
-                ],
-                "additionalProperties": true,
-                "x-cipp-passthrough": true,
-                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+                }
               }
             }
           }
@@ -5413,7 +5397,18 @@
           }
         ],
         "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
-        "x-cipp-any-tenant": true
+        "x-cipp-any-tenant": true,
+        "parameters": [
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+            }
+          }
+        ]
       }
     },
     "/api/AddPIMRoleSettingsTemplate": {
@@ -10911,120 +10906,49 @@
         ],
         "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ActionWhenThresholdReached": {
-                    "type": "string"
-                  },
-                  "allowDefault": {
-                    "type": "string"
-                  },
-                  "allowExternalForwarding": {
-                    "type": "string"
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "Enabled": {
-                    "type": "boolean"
-                  },
-                  "From": {
-                    "type": "string"
-                  },
-                  "FromMemberOf": {
-                    "type": "string"
-                  },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
-                  },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "string"
-                  },
-                  "policyIdentity": {
-                    "type": "string"
-                  },
-                  "Priority": {
-                    "type": "integer"
-                  },
                   "RecipientLimitExternalPerHour": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
                   },
                   "RecipientLimitInternalPerHour": {
-                    "type": "string"
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
                   },
                   "RecipientLimitPerDay": {
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
+                  },
+                  "Priority": {
+                    "type": "integer",
+                    "description": "Accepts an integer or a numeric string."
+                  },
+                  "ticketNumber": {
+                    "type": "string",
+                    "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+                  },
+                  "reason": {
                     "type": "string"
                   },
-                  "ruleIdentity": {
-                    "type": "string"
+                  "dryRun": {
+                    "type": "boolean"
                   },
-                  "SenderDomainIs": {
-                    "type": "string"
+                  "allowDefault": {
+                    "type": "boolean"
                   },
-                  "tenantFilter": {
-                    "type": "string"
+                  "allowExternalForwarding": {
+                    "type": "boolean"
                   }
-                },
-                "required": [
-                  "tenantFilter"
-                ],
-                "additionalProperties": true,
-                "x-cipp-passthrough": true,
-                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+                }
               }
             }
           }
         },
-        "parameters": [
-          {
-            "name": "allowDefault",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "allowExternalForwarding",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "policyIdentity",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "name": "ruleIdentity",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/tenantFilter"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -11054,7 +10978,18 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
+        "parameters": [
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+            }
+          }
+        ]
       }
     },
     "/api/EditPolicy": {
@@ -88003,53 +87938,27 @@
         ],
         "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection, ticket gate, and audit. Removes rule first, then policy.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "policyIdentity": {
+                  "ticketNumber": {
+                    "type": "string",
+                    "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+                  },
+                  "reason": {
                     "type": "string"
                   },
-                  "ruleIdentity": {
-                    "type": "string"
-                  },
-                  "tenantFilter": {
-                    "type": "string"
+                  "dryRun": {
+                    "type": "boolean"
                   }
-                },
-                "required": [
-                  "tenantFilter"
-                ],
-                "additionalProperties": true,
-                "x-cipp-passthrough": true,
-                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+                }
               }
             }
           }
         },
-        "parameters": [
-          {
-            "name": "policyIdentity",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ruleIdentity",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/tenantFilter"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -88079,7 +87988,18 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
+        "parameters": [
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+            }
+          }
+        ]
       }
     },
     "/api/RemovePIMRoleSettingsTemplate": {
@@ -90127,64 +90047,30 @@
         ],
         "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
+                  "ticketNumber": {
+                    "type": "string",
+                    "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
                   "allowDefault": {
-                    "type": "string"
-                  },
-                  "ruleIdentity": {
-                    "type": "string"
-                  },
-                  "state": {
-                    "type": "string"
-                  },
-                  "tenantFilter": {
-                    "type": "string"
+                    "type": "boolean"
                   }
-                },
-                "required": [
-                  "tenantFilter"
-                ],
-                "additionalProperties": true,
-                "x-cipp-passthrough": true,
-                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
+                }
               }
             }
           }
         },
-        "parameters": [
-          {
-            "name": "allowDefault",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ruleIdentity",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "state",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/tenantFilter"
-          }
-        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -90214,7 +90100,18 @@
             "bearerAuth": []
           }
         ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
+        "parameters": [
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+            }
+          }
+        ]
       }
     }
   }

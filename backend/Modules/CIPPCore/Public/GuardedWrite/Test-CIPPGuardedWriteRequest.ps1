@@ -4,9 +4,11 @@ function Test-CIPPGuardedWriteRequest {
         Validates the shared ticket, tenant, and rate-limit envelope for a guarded write.
     .DESCRIPTION
         ticketNumber must be 6 to 8 digits. dryRun accepts only real booleans, 1, and 0.
-        TicketNumber and WhatIf are accepted as the same fields. Each worker allows 100
-        requests per 10 seconds per caller and 10 writes per minute per tenant. A limited
-        request returns Ok false and StatusCode 429.
+        TicketNumber and WhatIf are accepted as the same fields. Reads Body then Query
+        case-insensitively via Get-CIPPGuardedWriteRequestValue so integer tickets,
+        TicketNumber casing, query-string fallback, and JSON token bodies all work.
+        Each worker allows 100 requests per 10 seconds per caller and 10 writes per
+        minute per tenant. A limited request returns Ok false and StatusCode 429.
     #>
     [CmdletBinding()]
     param(
@@ -18,24 +20,18 @@ function Test-CIPPGuardedWriteRequest {
         [switch]$DefaultDryRun
     )
 
-    $Tenant = [string]($Request.Body.tenantFilter | Select-Object -First 1)
-    $Ticket = [string]($Request.Body.ticketNumber | Select-Object -First 1)
-    if ([string]::IsNullOrWhiteSpace($Ticket)) {
-        $Ticket = [string]($Request.Body.TicketNumber | Select-Object -First 1)
-    }
-    $Reason = [string]$Request.Body.reason
-    if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = [string]$Request.Body.Reason }
+    $Tenant = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -BodyOnly
+    $Ticket = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ticketNumber', 'TicketNumber')
+    $Reason = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('reason', 'Reason')
+
     if ([string]::IsNullOrWhiteSpace($Tenant)) {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
     }
-    if ($Ticket -notmatch '^\d{6,8}$') {
+    if ([string]::IsNullOrWhiteSpace($Ticket) -or $Ticket -notmatch '^\d{6,8}$') {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
     }
 
-    $DryRunRaw = $Request.Body.dryRun
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.WhatIf }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.preview }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.Preview }
+    $DryRunRaw = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('dryRun', 'WhatIf', 'preview', 'Preview')
     $WhatIf = [bool]$DefaultDryRun
     if ($null -ne $DryRunRaw -and "$DryRunRaw" -ne '') {
         if ("$DryRunRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
@@ -45,8 +41,21 @@ function Test-CIPPGuardedWriteRequest {
     }
 
     $Caller = 'API'
-    $Principal = [string]$Request.Headers.'x-ms-client-principal-name'
-    if (-not [string]::IsNullOrWhiteSpace($Principal)) { $Caller = $Principal }
+    $Headers = Get-CIPPRequestBag -Request $Request -Name Headers
+    if ($null -ne $Headers) {
+        $Principal = $null
+        if ($Headers -is [System.Collections.IDictionary]) {
+            foreach ($Key in @($Headers.Keys)) {
+                if ([string]::Equals([string]$Key, 'x-ms-client-principal-name', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $Principal = [string]$Headers[$Key]
+                    break
+                }
+            }
+        } else {
+            $Principal = [string]$Headers.'x-ms-client-principal-name'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Principal)) { $Caller = $Principal }
+    }
 
     if (-not $script:CIPPGuardedWriteHits) {
         $script:CIPPGuardedWriteHits = [System.Collections.Generic.List[object]]::new()
@@ -77,7 +86,7 @@ function Test-CIPPGuardedWriteRequest {
         Ticket     = $Ticket
         WhatIf     = $WhatIf
         DryRun     = $WhatIf
-        Reason     = $Reason
+        Reason     = if ($null -eq $Reason) { '' } else { $Reason }
         Caller     = $Caller
     }
 }

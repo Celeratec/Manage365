@@ -1,7 +1,7 @@
 BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $Guarded = Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite'
-    foreach ($Name in @('Test-CIPPGuardedWriteRequest', 'Get-CIPPGraphWritePlan', 'Get-CIPPExoAllowlistedCmdletPlan', 'Test-CIPPTeamsAppPackage', 'ConvertTo-CIPPGuardedWriteRedacted', 'Protect-CIPPAuthMethod', 'Merge-CIPPCAPolicyUpdate', 'Test-CIPPCAPolicyRemoval')) {
+    foreach ($Name in @('Get-CIPPGuardedWriteRequestValue', 'New-CIPPGuardedWriteModifiedRequest', 'Test-CIPPGuardedWriteRequest', 'Get-CIPPGraphWritePlan', 'Get-CIPPExoAllowlistedCmdletPlan', 'Test-CIPPTeamsAppPackage', 'ConvertTo-CIPPGuardedWriteRedacted', 'Protect-CIPPAuthMethod', 'Merge-CIPPCAPolicyUpdate', 'Test-CIPPCAPolicyRemoval')) {
         $Path = Join-Path $Guarded "$Name.ps1"
         if (-not (Test-Path $Path)) {
             $Path = Join-Path $RepoRoot "Modules/CIPPCore/Public/ConditionalAccess/$Name.ps1"
@@ -21,6 +21,36 @@ Describe 'Guarded write envelope' {
         $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
         $Result.Ok | Should -BeFalse
         $Result.StatusCode | Should -Be 400
+    }
+
+    It 'accepts ticketNumber as a string, integer, TicketNumber casing, and query fallback' {
+        foreach ($Body in @(
+                @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3279526' }
+                @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = 3279526 }
+                @{ tenantFilter = 'contoso.onmicrosoft.com'; TicketNumber = '3279526' }
+            )) {
+            $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+            $Result.Ok | Should -BeTrue
+            $Result.Ticket | Should -Be '3279526'
+        }
+
+        $FromQuery = Test-CIPPGuardedWriteRequest -Request @{
+            Body    = @{ tenantFilter = 'contoso.onmicrosoft.com' }
+            Query   = @{ ticketNumber = '3279526' }
+            Headers = @{}
+        } -IsWrite
+        $FromQuery.Ok | Should -BeTrue
+        $FromQuery.Ticket | Should -Be '3279526'
+    }
+
+    It 'rejects a non-digit ticket with StatusCode 400' {
+        $Result = Test-CIPPGuardedWriteRequest -Request @{
+            Body    = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = 'ABC123' }
+            Headers = @{}
+        } -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Match 'ticketNumber must be 6 to 8 digits'
     }
 
     It 'accepts a 6 to 8 digit ticket and treats the string false as WhatIf off' {

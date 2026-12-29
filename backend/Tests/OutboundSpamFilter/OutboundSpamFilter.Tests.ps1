@@ -25,9 +25,20 @@ BeforeAll {
     function Test-CIPPGuardedTenantWritesEnabled { }
     function Test-CIPPGuardedWriteRequest { param($Request, [switch]$IsWrite, [switch]$DefaultDryRun) }
     function Add-CIPPGuardedWriteAudit { param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $After, $DryRun, $Result) }
-    function Test-CIPPOutboundSpamFilterInput { param($Identity, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
+    function Test-CIPPOutboundSpamFilterInput { param($Identity, $Name, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
+    function Get-CIPPRequestBag { param($Request, [string]$Name) }
+    function ConvertTo-CIPPGuardedWriteHashtable { param($InputObject) }
+    function ConvertTo-CIPPGuardedWritePlainValue { param($Value) }
+    function Get-CIPPGuardedWriteRequestValue { param($Request, [string[]]$Name, [switch]$BodyOnly, [switch]$QueryOnly) }
+    function New-CIPPGuardedWriteModifiedRequest { param($Request, [string]$TenantFilter, [string[]]$ExcludeBodyKeys) }
+    function ConvertTo-CIPPOutboundSpamFilterName { param($Name) }
+    function ConvertTo-CIPPOutboundSpamFilterInt { param($Value) }
     
+    $GuardedPath = Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite'
+    . (Join-Path $GuardedPath 'Get-CIPPGuardedWriteRequestValue.ps1')
+    . (Join-Path $GuardedPath 'New-CIPPGuardedWriteModifiedRequest.ps1')
     . (Join-Path $ValidatorPath 'Test-CIPPOutboundSpamFilterInput.ps1')
+    $script:RealOutboundSpamFilterInput = ${function:Test-CIPPOutboundSpamFilterInput}
     . (Join-Path $ModulePath 'Invoke-ListOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-AddOutboundSpamFilter.ps1')
     . (Join-Path $ModulePath 'Invoke-EditOutboundSpamFilter.ps1')
@@ -149,6 +160,7 @@ Describe 'Invoke-AddOutboundSpamFilter' {
                 Name = 'TestPolicy'
                 From = @('user@domain.com')
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -185,6 +197,7 @@ Describe 'Invoke-AddOutboundSpamFilter' {
                 Priority = 0
                 Enabled = $true
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -564,6 +577,7 @@ Describe 'Invoke-AddOutboundSpamFilter - AnyTenant/Tenant Narrowing' {
                 AutoForwardingMode = 'Off'
                 From = @('user@domain.com')
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com', 'tenant2.onmicrosoft.com', 'tenant3.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -933,6 +947,7 @@ Describe 'External Forwarding Confirmation' {
                 AutoForwardingMode = 'On'
                 From = @('user@domain.com')
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -951,6 +966,7 @@ Describe 'External Forwarding Confirmation' {
                 AutoForwardingMode = 'Automatic'
                 From = @('user@domain.com')
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -970,6 +986,7 @@ Describe 'External Forwarding Confirmation' {
                 allowExternalForwarding = $true
                 From = @('user@domain.com')
                 selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber = '3279526'
             }
         }
         
@@ -1082,10 +1099,37 @@ Describe 'OutboundSpamFilter tenant precedence (gate and Exchange use the same t
     }
 }
 
+Describe 'Test-CIPPOutboundSpamFilterInput - Name and RecipientLimit coercion' {
+    It 'accepts Name as a string and as a single-element array' {
+        (& $script:RealOutboundSpamFilterInput -Name 'Policy One').Ok | Should -BeTrue
+        $Array = & $script:RealOutboundSpamFilterInput -Name @('Policy One')
+        $Array.Ok | Should -BeTrue
+        $Array.Name | Should -Be 'Policy One'
+    }
+
+    It 'accepts RecipientLimitExternalPerHour as int and numeric string; rejects non-numeric' {
+        (& $script:RealOutboundSpamFilterInput -Name 'P' -RecipientLimitExternalPerHour 400).Ok | Should -BeTrue
+        (& $script:RealOutboundSpamFilterInput -Name 'P' -RecipientLimitExternalPerHour '400').Ok | Should -BeTrue
+        $Bad = & $script:RealOutboundSpamFilterInput -Name 'P' -RecipientLimitExternalPerHour 'nope'
+        $Bad.Ok | Should -BeFalse
+        $Bad.Message | Should -Match 'RecipientLimitExternalPerHour must be an integer'
+    }
+
+    It 'accepts sibling RecipientLimit* fields as numeric strings' {
+        $Result = & $script:RealOutboundSpamFilterInput -Name 'P' `
+            -RecipientLimitInternalPerHour '100' `
+            -RecipientLimitPerDay '1000' `
+            -Priority '2'
+        $Result.Ok | Should -BeTrue
+    }
+}
+
 Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)' {
     BeforeAll {
-        $GuardedPath = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))) 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1'
-        . $GuardedPath
+        $GuardedRoot = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))) 'Modules/CIPPCore/Public/GuardedWrite'
+        . (Join-Path $GuardedRoot 'Get-CIPPGuardedWriteRequestValue.ps1')
+        . (Join-Path $GuardedRoot 'New-CIPPGuardedWriteModifiedRequest.ps1')
+        . (Join-Path $GuardedRoot 'Test-CIPPGuardedWriteRequest.ps1')
         $script:RealGuardedWriteRequest = ${function:Test-CIPPGuardedWriteRequest}
     }
 
@@ -1337,5 +1381,116 @@ Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)
         $Result.Body.Results[0] | Should -Match 'Dry run completed'
         $script:LastGateBody.ticketNumber | Should -Be '3285817'
         $script:LastGateBody.Keys | Should -Not -Contain 'selectedTenants'
+    }
+
+    It 'AddOutboundSpamFilter accepts production selectedTenants array shape with integer ticketNumber (Freshdesk 3279526)' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'vistaholding365.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock New-ExoRequest { return @() }
+
+        $Json = '{"selectedTenants":[{"label":"Vista","value":"vistaholding365.onmicrosoft.com"}],"tenantFilter":"vistaholding365.onmicrosoft.com","ticketNumber":3279526,"reason":"Allow autoforward","Name":"Allow AutoForward - SAlford (3279526)","AutoForwardingMode":"Off","From":"SAlford@vistahold.com","Priority":0,"Enabled":true,"dryRun":true}'
+        $Body = $Json | ConvertFrom-Json
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+
+        $Result = Invoke-AddOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.Results[0] | Should -Match 'Dry run completed'
+        $script:LastGateBody.ticketNumber | Should -Be '3279526'
+        $script:LastGateBody.tenantFilter | Should -Be 'vistaholding365.onmicrosoft.com'
+    }
+
+    It 'AddOutboundSpamFilter accepts TicketNumber casing and query-string ticketNumber' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock New-ExoRequest { return @() }
+
+        $Cased = Invoke-AddOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                Name            = 'TestPolicy'
+                From            = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                TicketNumber    = '3279526'
+                dryRun          = $true
+            }
+        }
+        $Cased.StatusCode | Should -Be 200
+        $script:LastGateBody.TicketNumber | Should -Be '3279526'
+
+        $FromQuery = Invoke-AddOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{ ticketNumber = '3279526' }
+            Body    = @{
+                Name            = 'TestPolicy'
+                From            = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                dryRun          = $true
+            }
+        }
+        $FromQuery.StatusCode | Should -Be 200
+        $script:LastGateBody.ticketNumber | Should -Be '3279526'
+    }
+
+    It 'AddOutboundSpamFilter rejects an invalid ticket with HTTP 400 (not 500)' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+
+        $Result = Invoke-AddOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                Name            = 'TestPolicy'
+                From            = @('user@domain.com')
+                selectedTenants = @{ value = @('tenant1.onmicrosoft.com') }
+                ticketNumber    = '12'
+            }
+        }
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Match 'ticketNumber must be 6 to 8 digits'
+    }
+
+    It 'AddOutboundSpamFilter normalizes Newtonsoft JObject bodies so ticketNumber reaches the gate' {
+        Mock Get-Tenants { return @(@{ customerId = 'tenant1'; defaultDomainName = 'tenant1.onmicrosoft.com' }) }
+        Mock Test-CippAccess { param($Request, [switch]$TenantList) return 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 207 } }
+        Mock New-ExoRequest { return @() }
+
+        $Json = '{"Name":"TestPolicy","From":["user@domain.com"],"selectedTenants":[{"label":"t","value":"tenant1.onmicrosoft.com"}],"ticketNumber":"3279526","dryRun":true}'
+        $Body = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        ($Body.PSObject.Properties | Measure-Object).Count | Should -Be 0
+
+        $Result = Invoke-AddOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+        $Result.StatusCode | Should -Be 200
+        $Result.Body.Results[0] | Should -Match 'Dry run completed'
+        $script:LastGateBody.ticketNumber | Should -Be '3279526'
+    }
+}
+
+Describe 'New-CIPPGuardedWriteModifiedRequest tenantFilter lock' {
+    It 'does not let a body tenantFilter replace the gated tenant' {
+        $Request = @{
+            Body    = @{ tenantFilter = 'body-tenant.onmicrosoft.com'; ticketNumber = '3279526'; dryRun = $true }
+            Query   = @{ tenantFilter = 'query-tenant.onmicrosoft.com' }
+            Headers = @{}
+        }
+        $Modified = New-CIPPGuardedWriteModifiedRequest -Request $Request -TenantFilter 'query-tenant.onmicrosoft.com' -ExcludeBodyKeys @('tenantFilter')
+        $Modified.Body.tenantFilter | Should -Be 'query-tenant.onmicrosoft.com'
+        $Modified.Body.ticketNumber | Should -Be '3279526'
     }
 }

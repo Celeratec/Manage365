@@ -1,0 +1,33 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "ticketNumber": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "requestBody": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "properties": {
+            "RecipientLimitExternalPerHour": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "RecipientLimitInternalPerHour": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "RecipientLimitPerDay": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "Priority": {
+              "type": "integer",
+              "description": "Accepts an integer or a numeric string."
+            },
+            "ticketNumber": {
+              "type": "string",
+              "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "allowDefault": {
+              "type": "boolean"
+            },
+            "allowExternalForwarding": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  },
+  "parameters": [
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+      }
+    }
+  ]
+}
