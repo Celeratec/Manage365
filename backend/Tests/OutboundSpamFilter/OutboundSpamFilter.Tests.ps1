@@ -27,7 +27,8 @@ BeforeAll {
     function Add-CIPPGuardedWriteAudit { param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $After, $DryRun, $Result) }
     function Test-CIPPOutboundSpamFilterInput { param($Identity, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
     
-    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/ConvertTo-CIPPOutboundSpamFilterHashtable.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/ConvertTo-CIPPOutboundSpamFilterRequest.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Private/ConvertTo-CIPPOutboundSpamFilterHashtable.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/New-CIPPOutboundSpamFilterGuardedRequest.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Resolve-CIPPOutboundSpamFilterConfirmation.ps1')
     . (Join-Path $ValidatorPath 'Test-CIPPOutboundSpamFilterInput.ps1')
@@ -1905,6 +1906,7 @@ Describe 'OutboundSpamFilter JObject endpoint bodies' {
             & $script:JObjectTicketGate -Request $Request -IsWrite:$IsWrite -DefaultDryRun:$DefaultDryRun
         }
         Mock Get-Tenants { @(@{ customerId = 'tenant1'; defaultDomainName = 'vistaholding365.onmicrosoft.com' }) }
+        Mock Test-CIPPOutboundSpamFilterInput { & $script:RealOutboundSpamFilterInput @PesterBoundParameters }
         $script:Policy = @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy'; AutoForwardingMode = 'Off' }
         Mock New-ExoRequest {
             param($tenantid, $cmdlet, $cmdParams)
@@ -1950,7 +1952,7 @@ Describe 'OutboundSpamFilter JObject endpoint bodies' {
     }
 
     It 'Edit accepts a JObject body with the tenant in the body' {
-        $Json = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","AutoForwardingMode":"Off","ticketNumber":"3279526","dryRun":true}'
+        $Json = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","AutoForwardingMode":"Off","RecipientLimitExternalPerHour":400,"ticketNumber":"3279526","dryRun":true}'
         $Result = Invoke-EditOutboundSpamFilter -Request @{
             Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
             Headers = @{}

@@ -82,12 +82,89 @@ Describe 'Guarded write envelope' {
         $Result.Message | Should -Be 'ticketNumber must be 6 to 8 digits.'
     }
 
-    It 'returns 400 instead of throwing when the body is a JObject' {
+    It 'accepts a valid JObject body' {
         $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215"}')
         $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
         $Result.Ok | Should -BeTrue
         $Result.Ticket | Should -Be '3275215'
         $Result.Tenant | Should -Be 'contoso.onmicrosoft.com'
+    }
+
+    It 'returns 400 when the body cannot be read' {
+        $Unreadable = [pscustomobject]@{}
+        $Unreadable | Add-Member -MemberType ScriptMethod -Name ToString -Value { throw 'unreadable' } -Force
+        $Request = @{ Body = @{ tenantFilter = $Unreadable; ticketNumber = '3275215' }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'Request body is invalid.'
+    }
+
+    It 'honors <Key> in a <Kind> body without -DefaultDryRun' -ForEach @(
+        @{ Kind = 'JObject'; Key = 'DryRun' }
+        @{ Kind = 'JObject'; Key = 'whatIf' }
+        @{ Kind = 'JObject'; Key = 'PREVIEW' }
+        @{ Kind = 'Dictionary'; Key = 'DryRun' }
+        @{ Kind = 'Dictionary'; Key = 'whatIf' }
+        @{ Kind = 'Dictionary'; Key = 'PREVIEW' }
+    ) {
+        if ($Kind -eq 'JObject') {
+            $Body = [Newtonsoft.Json.Linq.JObject]::Parse("{`"tenantFilter`":`"contoso.onmicrosoft.com`",`"ticketNumber`":`"3275215`",`"$Key`":true}")
+        } else {
+            $Body = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $Body['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $Body['ticketNumber'] = '3275215'
+            $Body[$Key] = $true
+        }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeTrue
+        $Result.WhatIf | Should -BeTrue
+    }
+
+    It 'fails closed with 400 when a <Kind> body has conflicting casings of dryRun' -ForEach @(
+        @{ Kind = 'JObject' }
+        @{ Kind = 'Dictionary' }
+    ) {
+        if ($Kind -eq 'JObject') {
+            $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","dryRun":true,"DryRun":false}')
+        } else {
+            $Body = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $Body['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $Body['ticketNumber'] = '3275215'
+            $Body['dryRun'] = $true
+            $Body['DryRun'] = $false
+        }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+    }
+
+    It 'rejects <Case> <Key> with 400' -ForEach @(
+        @{ Key = 'dryRun'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'WhatIf'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'PREVIEW'; Case = 'an array starting with an empty string'; Value = @('', $true) }
+        @{ Key = 'dryRun'; Case = 'a single-element array'; Value = @($false) }
+        @{ Key = 'dryRun'; Case = 'an empty array'; Value = @() }
+        @{ Key = 'dryRun'; Case = 'a hashtable'; Value = @{} }
+        @{ Key = 'dryRun'; Case = 'an object'; Value = [pscustomobject]@{} }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; $Key = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
+    It 'rejects a JArray dryRun with 400' {
+        $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","DryRun":["",true]}')
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+
+        $Raw = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; dryRun = [Newtonsoft.Json.Linq.JArray]::Parse('["",true]') }
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Raw; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
     }
 
     It 'ignores <Key> in the query string' -ForEach @(

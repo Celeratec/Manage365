@@ -19,60 +19,64 @@ function Test-CIPPGuardedWriteRequest {
         [switch]$DefaultDryRun
     )
 
-    $Body = $null
     try {
-        $RawBody = $Request.Body
-        if ($null -eq $RawBody -or $RawBody -is [string] -or $RawBody -is [valuetype]) {
-            $Body = @{}
-        } elseif ($RawBody.GetType().FullName -eq 'Newtonsoft.Json.Linq.JObject') {
-            $Body = $RawBody.ToString() | ConvertFrom-Json -AsHashtable -Depth 100
-        } elseif ($RawBody -is [System.Collections.IDictionary]) {
-            $Body = $RawBody
-        } else {
-            $Body = @{}
-            foreach ($Property in $RawBody.PSObject.Properties) { $Body[$Property.Name] = $Property.Value }
+        $Source = $Request.Body
+        if ($null -ne $Source -and $Source.GetType().FullName -eq 'Newtonsoft.Json.Linq.JObject') {
+            $Source = $Source.ToString() | ConvertFrom-Json -AsHashtable -Depth 100
         }
+
+        # Copy into a fresh case-insensitive table so no key casing can hide a field.
+        $Body = @{}
+        $Entries = [System.Collections.Generic.List[object]]::new()
+        if ($Source -is [System.Collections.IDictionary]) {
+            foreach ($Entry in $Source.GetEnumerator()) { $Entries.Add(@([string]$Entry.Key, $Entry.Value)) }
+        } elseif ($null -ne $Source -and $Source -isnot [string] -and $Source -isnot [valuetype] -and $Source -isnot [System.Collections.IEnumerable]) {
+            foreach ($Property in $Source.PSObject.Properties) { $Entries.Add(@($Property.Name, $Property.Value)) }
+        }
+        foreach ($Entry in $Entries) {
+            $Key = $Entry[0]
+            $Value = $Entry[1]
+            if ($null -ne $Value -and $Value.GetType().FullName -eq 'Newtonsoft.Json.Linq.JValue') { $Value = $Value.Value }
+            if ($Body.ContainsKey($Key)) {
+                $Existing = $Body[$Key]
+                $Same = ($null -eq $Existing -and $null -eq $Value) -or
+                    (($Existing -is [string] -or $Existing -is [valuetype]) -and ($Value -is [string] -or $Value -is [valuetype]) -and "$Existing" -ceq "$Value")
+                if (-not $Same) { throw "Conflicting values for $Key" }
+                continue
+            }
+            $Body[$Key] = $Value
+        }
+
+        $TenantRaw = $Body['tenantFilter']
+        if ($null -ne $TenantRaw -and $TenantRaw.GetType().FullName -like 'Newtonsoft.Json.Linq.*') { throw 'Unsupported tenantFilter' }
+        $Tenant = [string]($TenantRaw | Select-Object -First 1)
+        $TicketRaw = $Body['ticketNumber']
+        $Ticket = if ($TicketRaw -is [string] -or $TicketRaw -is [valuetype]) { [string]$TicketRaw } else { '' }
+        $ReasonRaw = $Body['reason']
+        if ($null -ne $ReasonRaw -and $ReasonRaw.GetType().FullName -like 'Newtonsoft.Json.Linq.*') { throw 'Unsupported reason' }
+        $Reason = [string]$ReasonRaw
     } catch {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'Request body is invalid.' }
-    }
-
-    $Tenant = Get-CIPPGuardedWritePlainString -Value $Body['tenantFilter']
-    if ([string]::IsNullOrWhiteSpace($Tenant)) {
-        $Tenant = Get-CIPPGuardedWritePlainString -Value $Body['TenantFilter']
-    }
-
-    $TicketRaw = $Body['ticketNumber']
-    if ($null -eq $TicketRaw -or ($TicketRaw -is [string] -and [string]::IsNullOrWhiteSpace($TicketRaw))) {
-        $TicketRaw = $Body['TicketNumber']
-    }
-    if ($TicketRaw -is [System.Collections.IList] -and $TicketRaw -isnot [string]) {
-        $Ticket = ''
-    } else {
-        $Ticket = Get-CIPPGuardedWritePlainString -Value $TicketRaw
-    }
-
-    $Reason = Get-CIPPGuardedWritePlainString -Value $Body['reason']
-    if ([string]::IsNullOrWhiteSpace($Reason)) {
-        $Reason = Get-CIPPGuardedWritePlainString -Value $Body['Reason']
     }
 
     if ([string]::IsNullOrWhiteSpace($Tenant)) {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
     }
-    if ($Ticket -cnotmatch '\A[0-9]{6,8}\z') {
+    if ($Ticket -notmatch '\A[0-9]{6,8}\z') {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
     }
 
-    $DryRunRaw = $Body['dryRun']
-    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['WhatIf'] }
-    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['preview'] }
-    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['Preview'] }
-    $WhatIf = [bool]$DefaultDryRun
-    if ($null -ne $DryRunRaw -and "$DryRunRaw" -ne '') {
-        if ($DryRunRaw -is [System.Collections.IList] -and $DryRunRaw -isnot [string]) {
+    $DryRunText = $null
+    foreach ($Name in @('dryRun', 'WhatIf', 'preview')) {
+        $DryRunRaw = $Body[$Name]
+        if ($null -eq $DryRunRaw) { continue }
+        if ($DryRunRaw -isnot [string] -and $DryRunRaw -isnot [valuetype]) {
             return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
         }
-        $DryRunText = Get-CIPPGuardedWritePlainString -Value $DryRunRaw
+        if ($null -eq $DryRunText -and "$DryRunRaw" -ne '') { $DryRunText = "$DryRunRaw" }
+    }
+    $WhatIf = [bool]$DefaultDryRun
+    if ($null -ne $DryRunText) {
         if ($DryRunText -notin @('true', 'false', '1', '0', 'True', 'False')) {
             return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
         }
@@ -115,24 +119,4 @@ function Test-CIPPGuardedWriteRequest {
         Reason     = $Reason
         Caller     = $Caller
     }
-}
-
-function Get-CIPPGuardedWritePlainString {
-    <#
-    .SYNOPSIS
-        Stringifies a guarded-write body value without throwing on Newtonsoft tokens.
-    #>
-    [CmdletBinding()]
-    param(
-        [AllowNull()]
-        $Value
-    )
-
-    if ($null -eq $Value) { return '' }
-    if ($Value.GetType().FullName -eq 'Newtonsoft.Json.Linq.JValue') { $Value = $Value.Value }
-    if ($null -eq $Value) { return '' }
-    if ($Value -is [System.Collections.IList] -and $Value -isnot [string]) {
-        return [string]($Value | Select-Object -First 1)
-    }
-    return [string]$Value
 }

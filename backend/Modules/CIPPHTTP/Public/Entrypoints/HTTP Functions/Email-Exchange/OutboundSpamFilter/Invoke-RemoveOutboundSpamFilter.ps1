@@ -10,15 +10,13 @@ Function Invoke-RemoveOutboundSpamFilter {
     [CmdletBinding()]
     param($Request, $TriggerMetadata)
 
+    # Normalize Body and Query once so every read below sees plain values, including JObject bodies.
+    $Request = ConvertTo-CIPPOutboundSpamFilterRequest -Request $Request
+
     $APIName = $Request.Params.CIPPEndpoint
-    $Body = ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Body
-    $Query = ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Query
-    $TenantFilter = $Query['tenantFilter']
-    if ($null -eq $TenantFilter -or "$TenantFilter" -eq '') { $TenantFilter = $Body['tenantFilter'] }
-    $PolicyIdentity = $Query['policyIdentity']
-    if ($null -eq $PolicyIdentity -or "$PolicyIdentity" -eq '') { $PolicyIdentity = $Body['policyIdentity'] }
-    $RuleIdentity = $Query['ruleIdentity']
-    if ($null -eq $RuleIdentity -or "$RuleIdentity" -eq '') { $RuleIdentity = $Body['ruleIdentity'] }
+    $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
+    $PolicyIdentity = $Request.Query.policyIdentity ?? $Request.Body.policyIdentity
+    $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
 
     if (-not (Test-CIPPGuardedTenantWritesEnabled)) {
         return [HttpResponseContext]@{
@@ -27,7 +25,7 @@ Function Invoke-RemoveOutboundSpamFilter {
         }
     }
 
-    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request @{ Body = $Body; Query = $Query; Headers = $Request.Headers } -TenantFilter $TenantFilter
+    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {
