@@ -23,6 +23,10 @@ Function Invoke-AddOutboundSpamFilter {
         }
     }
 
+    if ($Request.HasConflictingKeys) {
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Request body is invalid.'; Status = 'Failed' } }
+    }
+
     $Tenants = ($Request.Body.selectedTenants).value
 
     $AllowedTenants = Test-CippAccess -Request $Request -TenantList

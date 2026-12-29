@@ -25,6 +25,10 @@ Function Invoke-EditOutboundSpamFilter {
         }
     }
 
+    if ($Request.HasConflictingKeys) {
+        return [HttpResponseContext]@{ StatusCode = [HttpStatusCode]::BadRequest; Body = @{ Results = 'Request body is invalid.'; Status = 'Failed' } }
+    }
+
     $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun

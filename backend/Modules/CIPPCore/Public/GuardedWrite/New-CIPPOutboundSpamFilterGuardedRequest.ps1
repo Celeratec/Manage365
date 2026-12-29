@@ -29,10 +29,19 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
     $Body = @{ tenantFilter = $TenantFilter }
     $BodyHasDryRunAlias = $false
 
+    $Conflicts = [System.Collections.Generic.List[string]]::new()
     $Sources = @(
-        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Body)
-        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Query)
+        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Body -Conflicts $Conflicts)
+        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Query -Conflicts $Conflicts)
     )
+    if ($Conflicts.Count -gt 0 -or $Request.HasConflictingKeys -eq $true) {
+        # Hand the gate a conflicting pair so it rejects the request with 400.
+        $Conflict = [System.Collections.Generic.Dictionary[string, object]]::new()
+        $Conflict['tenantFilter'] = $TenantFilter
+        $Conflict['dryRun'] = $true
+        $Conflict['DryRun'] = $false
+        return @{ Body = $Conflict; Headers = $Request.Headers }
+    }
     for ($SourceIndex = 0; $SourceIndex -lt $Sources.Count; $SourceIndex++) {
         $Values = $Sources[$SourceIndex]
         $SkipDryRunAliases = $SourceIndex -gt 0 -and $BodyHasDryRunAlias

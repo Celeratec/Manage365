@@ -1998,4 +1998,52 @@ Describe 'OutboundSpamFilter JObject endpoint bodies' {
         $Result.StatusCode | Should -Be 200
         Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
     }
+
+    It '<Endpoint> rejects conflicting dryRun casings in a <Kind> body' -ForEach @(
+        foreach ($Name in 'AddOutboundSpamFilter', 'EditOutboundSpamFilter', 'RemoveOutboundSpamFilter', 'ToggleOutboundSpamFilterRule') {
+            foreach ($BodyKind in 'JObject', 'Dictionary') { @{ Endpoint = $Name; Kind = $BodyKind } }
+        }
+    ) {
+        $Json = '{"selectedTenants":[{"label":"Vista","value":"vistaholding365.onmicrosoft.com"}],"tenantFilter":"tenant1.onmicrosoft.com","Name":"TestPolicy","From":"user1@domain.com","policyIdentity":"TestPolicy","ruleIdentity":"TestRule","state":"enable","ticketNumber":"3279526","dryRun":true,"DryRun":false}'
+        $Request = @{ Params = @{ CIPPEndpoint = $Endpoint }; Headers = @{}; Query = @{} }
+        if ($Kind -eq 'JObject') {
+            $Request.Body = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        } else {
+            $Request.Body = $Json | ConvertFrom-Json -AsHashtable
+        }
+        $Result = & "Invoke-$Endpoint" -Request $Request
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Be 'Request body is invalid.'
+        Should -Invoke New-ExoRequest -Times 0
+    }
+
+    It 'rejects conflicting query casings' {
+        $Result = Invoke-RemoveOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query   = '{"dryRun":"true","DryRun":"false"}' | ConvertFrom-Json -AsHashtable
+            Body    = @{ tenantFilter = 'tenant1.onmicrosoft.com'; policyIdentity = 'TestPolicy'; ticketNumber = '3279526' }
+        }
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Be 'Request body is invalid.'
+        Should -Invoke New-ExoRequest -Times 0
+    }
+
+    It 'accepts repeated casings that hold the same value' {
+        $Result = Invoke-RemoveOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","ticketNumber":"3279526","dryRun":true,"DryRun":true}')
+        }
+        $Result.StatusCode | Should -Be 200
+    }
+
+    It 'makes the gate reject a conflicting body passed straight to the helper' {
+        $Request = @{ Headers = @{}; Query = @{}; Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"ticketNumber":"3279526","dryRun":true,"DryRun":false}') }
+        $Modified = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter 'tenant1.onmicrosoft.com'
+        $Gate = & $script:JObjectTicketGate -Request $Modified -IsWrite -DefaultDryRun
+        $Gate.StatusCode | Should -Be 400
+        $Gate.Message | Should -Be 'Request body is invalid.'
+    }
 }
