@@ -11,9 +11,14 @@ Function Invoke-ToggleOutboundSpamFilterRule {
     param($Request, $TriggerMetadata)
 
     $APIName = $Request.Params.CIPPEndpoint
-    $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
-    $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
-    $State = $Request.Query.state ?? $Request.Body.state
+    $Body = ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Body
+    $Query = ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Query
+    $TenantFilter = $Query['tenantFilter']
+    if ($null -eq $TenantFilter -or "$TenantFilter" -eq '') { $TenantFilter = $Body['tenantFilter'] }
+    $RuleIdentity = $Query['ruleIdentity']
+    if ($null -eq $RuleIdentity -or "$RuleIdentity" -eq '') { $RuleIdentity = $Body['ruleIdentity'] }
+    $State = $Query['state']
+    if ($null -eq $State -or "$State" -eq '') { $State = $Body['state'] }
 
     if (-not (Test-CIPPGuardedTenantWritesEnabled)) {
         return [HttpResponseContext]@{
@@ -22,7 +27,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         }
     }
 
-    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
+    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request @{ Body = $Body; Query = $Query; Headers = $Request.Headers } -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {
@@ -47,7 +52,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         })
     }
 
-    $AllowDefaultRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowDefault -BodyValue $Request.Body.allowDefault
+    $AllowDefaultRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Query.allowDefault -BodyValue $Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

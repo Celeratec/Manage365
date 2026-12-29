@@ -27,6 +27,7 @@ BeforeAll {
     function Add-CIPPGuardedWriteAudit { param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $After, $DryRun, $Result) }
     function Test-CIPPOutboundSpamFilterInput { param($Identity, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
     
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/ConvertTo-CIPPOutboundSpamFilterHashtable.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/New-CIPPOutboundSpamFilterGuardedRequest.ps1')
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Resolve-CIPPOutboundSpamFilterConfirmation.ps1')
     . (Join-Path $ValidatorPath 'Test-CIPPOutboundSpamFilterInput.ps1')
@@ -1313,7 +1314,8 @@ Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)
         $Result.StatusCode | Should -Be 200
         $Result.Body.Results[0] | Should -Match 'Dry run completed'
         $script:LastGateBody.ticketNumber | Should -Be '3285817'
-        $script:LastGateBody.Keys | Should -Not -Contain 'selectedTenants'
+        $script:LastGateBody -is [System.Collections.IDictionary] | Should -BeTrue
+        $script:LastGateBody.ContainsKey('selectedTenants') | Should -BeFalse
     }
 
     It 'AddOutboundSpamFilter forwards ticketNumber from Hashtable body' {
@@ -1339,7 +1341,8 @@ Describe 'OutboundSpamFilter request body parsing (Hashtable and PSCustomObject)
         $Result.StatusCode | Should -Be 200
         $Result.Body.Results[0] | Should -Match 'Dry run completed'
         $script:LastGateBody.ticketNumber | Should -Be '3285817'
-        $script:LastGateBody.Keys | Should -Not -Contain 'selectedTenants'
+        $script:LastGateBody -is [System.Collections.IDictionary] | Should -BeTrue
+        $script:LastGateBody.ContainsKey('selectedTenants') | Should -BeFalse
     }
 }
 
@@ -1465,6 +1468,7 @@ Describe 'OutboundSpamFilter ticketNumber input' {
         @{ Case = 'empty array'; Value = @() }
         @{ Case = 'single-element array'; Value = @('3279526') }
         @{ Case = 'non-ASCII digit'; Value = '٣٢٧٩٥٢٦' }
+        @{ Case = 'trailing newline'; Value = "3279526`n" }
         @{ Case = 'empty object'; Value = @{} }
     ) {
         $Request = @{
@@ -1861,5 +1865,135 @@ Describe 'OutboundSpamFilter confirmation flags' {
     It 'rejects a non-scalar JToken confirmation value' {
         $Resolved = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $null -BodyValue ([Newtonsoft.Json.Linq.JArray]::Parse('[true]'))
         $Resolved | Should -Be 'invalid'
+    }
+
+    It 'rejects an array confirmation flag' {
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = @{
+                tenantFilter       = 'tenant1.onmicrosoft.com'
+                policyIdentity     = 'Default'
+                AutoForwardingMode = 'Off'
+                allowDefault       = @($true)
+                dryRun             = $false
+                ticketNumber       = '3279526'
+            }
+        }
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Be 'allowDefault must be true or false.'
+        Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'Set-*' }
+    }
+}
+
+Describe 'OutboundSpamFilter JObject endpoint bodies' {
+    BeforeAll {
+        . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1')
+        $script:JObjectTicketGate = ${function:Test-CIPPGuardedWriteRequest}
+    }
+
+    BeforeEach {
+        $script:CIPPGuardedWriteHits = [System.Collections.Generic.List[object]]::new()
+        Mock Write-LogMessage { }
+        Mock Get-CippException { param($Exception) @{ NormalizedError = $Exception.Message } }
+        Mock Test-CippAccess { 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 500 } }
+        Mock Add-CIPPGuardedWriteAudit { param($Endpoint, $Tenant, $Ticket, $Caller, $Request, $Before, $After, $DryRun, $Result) 'audit-id-123' }
+        Mock Test-CIPPGuardedWriteRequest {
+            param($Request, [switch]$IsWrite, [switch]$DefaultDryRun)
+            & $script:JObjectTicketGate -Request $Request -IsWrite:$IsWrite -DefaultDryRun:$DefaultDryRun
+        }
+        Mock Get-Tenants { @(@{ customerId = 'tenant1'; defaultDomainName = 'vistaholding365.onmicrosoft.com' }) }
+        $script:Policy = @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy'; AutoForwardingMode = 'Off' }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') { return $script:Policy }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') {
+                return @{ Identity = 'TestRule'; HostedOutboundSpamFilterPolicy = $script:Policy.Identity; From = @('user1@domain.com') }
+            }
+            if ($cmdlet -like 'New-*' -or $cmdlet -like 'Set-*' -or $cmdlet -like 'Remove-*' -or $cmdlet -like 'Enable-*' -or $cmdlet -like 'Disable-*') {
+                return [pscustomobject]@{ Identity = 'TestPolicy'; Guid = '12345'; Name = 'TestPolicy'; IsDefault = $false }
+            }
+            return @()
+        }
+    }
+
+    It 'Add accepts the #3279526 payload as a JObject and audits the ticket' {
+        $Json = @'
+{
+  "selectedTenants":[{"label":"Vista","value":"vistaholding365.onmicrosoft.com"}],
+  "ticketNumber":"3279526",
+  "reason":"Allow autoforward",
+  "Name":"Allow AutoForward - SAlford (3279526)",
+  "AutoForwardingMode":"On",
+  "From":"SAlford@vistahold.com",
+  "Priority":0,
+  "Enabled":true,
+  "ActionWhenThresholdReached":"BlockUserForToday",
+  "NotifyOutboundSpam":true,
+  "NotifyOutboundSpamRecipients":"Support@DFWMSP.com,CelerateccloudCIPP@dfwmsp.freshdesk.com",
+  "BccSuspiciousOutboundMail":false,
+  "allowExternalForwarding":true,
+  "dryRun":true
+}
+'@
+        $Result = Invoke-AddOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        }
+        $Result.StatusCode | Should -Be 200
+        ($Result.Body.Results -join ' ') | Should -Match 'Dry run completed'
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
+    }
+
+    It 'Edit accepts a JObject body with the tenant in the body' {
+        $Json = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","AutoForwardingMode":"Off","ticketNumber":"3279526","dryRun":true}'
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
+    }
+
+    It 'Edit accepts a JObject body with the tenant in the query string' {
+        $Json = '{"policyIdentity":"TestPolicy","AutoForwardingMode":"Off","ticketNumber":"3279526","dryRun":true}'
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{ tenantFilter = 'tenant1.onmicrosoft.com' }
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
+    }
+
+    It 'Remove accepts a JObject body' {
+        $Json = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","ticketNumber":"3279526","dryRun":true}'
+        $Result = Invoke-RemoveOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'RemoveOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
+    }
+
+    It 'Toggle accepts a JObject body' {
+        $Json = '{"tenantFilter":"tenant1.onmicrosoft.com","ruleIdentity":"TestRule","state":"enable","ticketNumber":"3279526","dryRun":true}'
+        $Result = Invoke-ToggleOutboundSpamFilterRule -Request @{
+            Params  = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+            Headers = @{}
+            Query   = @{}
+            Body    = [Newtonsoft.Json.Linq.JObject]::Parse($Json)
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke Add-CIPPGuardedWriteAudit -Times 1 -Exactly -ParameterFilter { $Ticket -eq '3279526' }
     }
 }

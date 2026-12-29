@@ -23,6 +23,7 @@ Describe 'OutboundSpamFilter helpers across the CIPPCore module boundary' {
             $Ast.FindAll({ param($Node) $Node -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }
         } | Where-Object { $_ -and $CoreFunctions.ContainsKey($_) } | Sort-Object -Unique
 
+        $Called | Should -Contain 'ConvertTo-CIPPOutboundSpamFilterHashtable'
         $Called | Should -Contain 'New-CIPPOutboundSpamFilterGuardedRequest'
         $Called | Should -Contain 'Test-CIPPOutboundSpamFilterInput'
         $Called | Should -Contain 'Resolve-CIPPOutboundSpamFilterConfirmation'

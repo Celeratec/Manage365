@@ -29,25 +29,14 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
     $Body = @{ tenantFilter = $TenantFilter }
     $BodyHasDryRunAlias = $false
 
-    $Sources = @($Request.Body, $Request.Query)
+    $Sources = @(
+        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Body)
+        (ConvertTo-CIPPOutboundSpamFilterHashtable -InputObject $Request.Query)
+    )
     for ($SourceIndex = 0; $SourceIndex -lt $Sources.Count; $SourceIndex++) {
-        $Source = $Sources[$SourceIndex]
-        if ($null -eq $Source -or $Source -is [string] -or $Source -is [valuetype]) { continue }
-
-        $InputObject = $Source
-        if ($Source.GetType().FullName -eq 'Newtonsoft.Json.Linq.JObject') {
-            $InputObject = $Source.ToString() | ConvertFrom-Json -AsHashtable -Depth 100
-        }
-
-        $Values = @{}
-        if ($InputObject -is [System.Collections.IDictionary]) {
-            foreach ($Entry in $InputObject.GetEnumerator()) { $Values[[string]$Entry.Key] = $Entry.Value }
-        } else {
-            foreach ($Property in $InputObject.PSObject.Properties) { $Values[$Property.Name] = $Property.Value }
-        }
-
+        $Values = $Sources[$SourceIndex]
         $SkipDryRunAliases = $SourceIndex -gt 0 -and $BodyHasDryRunAlias
-        foreach ($Key in $Values.Keys) {
+        foreach ($Key in @($Values.Keys)) {
             if ($Key -in $Excluded) { continue }
             if ($SkipDryRunAliases -and ($Key -in $DryRunAliases)) { continue }
             if ($Body.ContainsKey($Key)) {

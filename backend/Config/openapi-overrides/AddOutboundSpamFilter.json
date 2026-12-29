@@ -11,6 +11,23 @@
               "maxLength": 256,
               "description": "Policy and rule name. An array holding exactly one non-empty string is also accepted."
             },
+            "From": {
+              "type": "string",
+              "description": "Sender addresses the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "SenderDomainIs": {
+              "type": "string",
+              "description": "Sender domains the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "FromMemberOf": {
+              "type": "string",
+              "description": "Sender groups the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
+            },
+            "AutoForwardingMode": {
+              "type": "string",
+              "enum": ["Automatic", "On", "Off"],
+              "description": "Hosted outbound spam filter autoforwarding mode."
+            },
             "selectedTenants": {
               "type": "array",
               "items": {

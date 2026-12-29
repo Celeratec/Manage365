@@ -73,12 +73,21 @@ Describe 'Guarded write envelope' {
         @{ Case = 'single-element array'; Value = @('3275215') }
         @{ Case = 'multi-element array'; Value = @('3275215', '3275216') }
         @{ Case = 'non-ASCII digit'; Value = '٣٢٧٥٢١٥' }
+        @{ Case = 'trailing newline'; Value = "3275215`n" }
     ) {
         $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = $Value }; Headers = @{} }
         $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
         $Result.Ok | Should -BeFalse
         $Result.StatusCode | Should -Be 400
         $Result.Message | Should -Be 'ticketNumber must be 6 to 8 digits.'
+    }
+
+    It 'returns 400 instead of throwing when the body is a JObject' {
+        $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215"}')
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.Ok | Should -BeTrue
+        $Result.Ticket | Should -Be '3275215'
+        $Result.Tenant | Should -Be 'contoso.onmicrosoft.com'
     }
 
     It 'ignores <Key> in the query string' -ForEach @(

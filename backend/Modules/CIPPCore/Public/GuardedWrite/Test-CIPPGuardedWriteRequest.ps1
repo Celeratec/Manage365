@@ -3,10 +3,11 @@ function Test-CIPPGuardedWriteRequest {
     .SYNOPSIS
         Validates the shared ticket, tenant, and rate-limit envelope for a guarded write.
     .DESCRIPTION
-        ticketNumber must be 6 to 8 digits. dryRun accepts only real booleans, 1, and 0.
+        ticketNumber must be 6 to 8 ASCII digits. dryRun accepts only real booleans, 1, and 0.
         TicketNumber and WhatIf are accepted as the same fields. Each worker allows 100
         requests per 10 seconds per caller and 10 writes per minute per tenant. A limited
-        request returns Ok false and StatusCode 429.
+        request returns Ok false and StatusCode 429. A body that cannot be read fails closed
+        with 400 rather than throwing.
     #>
     [CmdletBinding()]
     param(
@@ -18,31 +19,64 @@ function Test-CIPPGuardedWriteRequest {
         [switch]$DefaultDryRun
     )
 
-    $Tenant = [string]($Request.Body.tenantFilter | Select-Object -First 1)
-    $TicketRaw = $Request.Body.ticketNumber
-    if ($null -eq $TicketRaw -or ($TicketRaw -is [string] -and [string]::IsNullOrWhiteSpace($TicketRaw))) {
-        $TicketRaw = $Request.Body.TicketNumber
+    $Body = $null
+    try {
+        $RawBody = $Request.Body
+        if ($null -eq $RawBody -or $RawBody -is [string] -or $RawBody -is [valuetype]) {
+            $Body = @{}
+        } elseif ($RawBody.GetType().FullName -eq 'Newtonsoft.Json.Linq.JObject') {
+            $Body = $RawBody.ToString() | ConvertFrom-Json -AsHashtable -Depth 100
+        } elseif ($RawBody -is [System.Collections.IDictionary]) {
+            $Body = $RawBody
+        } else {
+            $Body = @{}
+            foreach ($Property in $RawBody.PSObject.Properties) { $Body[$Property.Name] = $Property.Value }
+        }
+    } catch {
+        return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'Request body is invalid.' }
     }
-    $Ticket = if ($TicketRaw -is [System.Collections.IList]) { '' } else { [string]$TicketRaw }
-    $Reason = [string]$Request.Body.reason
-    if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = [string]$Request.Body.Reason }
+
+    $Tenant = Get-CIPPGuardedWritePlainString -Value $Body['tenantFilter']
+    if ([string]::IsNullOrWhiteSpace($Tenant)) {
+        $Tenant = Get-CIPPGuardedWritePlainString -Value $Body['TenantFilter']
+    }
+
+    $TicketRaw = $Body['ticketNumber']
+    if ($null -eq $TicketRaw -or ($TicketRaw -is [string] -and [string]::IsNullOrWhiteSpace($TicketRaw))) {
+        $TicketRaw = $Body['TicketNumber']
+    }
+    if ($TicketRaw -is [System.Collections.IList] -and $TicketRaw -isnot [string]) {
+        $Ticket = ''
+    } else {
+        $Ticket = Get-CIPPGuardedWritePlainString -Value $TicketRaw
+    }
+
+    $Reason = Get-CIPPGuardedWritePlainString -Value $Body['reason']
+    if ([string]::IsNullOrWhiteSpace($Reason)) {
+        $Reason = Get-CIPPGuardedWritePlainString -Value $Body['Reason']
+    }
+
     if ([string]::IsNullOrWhiteSpace($Tenant)) {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
     }
-    if ($Ticket -notmatch '^[0-9]{6,8}$') {
+    if ($Ticket -cnotmatch '\A[0-9]{6,8}\z') {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
     }
 
-    $DryRunRaw = $Request.Body.dryRun
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.WhatIf }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.preview }
-    if ($null -eq $DryRunRaw -or "$DryRunRaw" -eq '') { $DryRunRaw = $Request.Body.Preview }
+    $DryRunRaw = $Body['dryRun']
+    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['WhatIf'] }
+    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['preview'] }
+    if ($null -eq $DryRunRaw -or (Get-CIPPGuardedWritePlainString -Value $DryRunRaw) -eq '') { $DryRunRaw = $Body['Preview'] }
     $WhatIf = [bool]$DefaultDryRun
     if ($null -ne $DryRunRaw -and "$DryRunRaw" -ne '') {
-        if ("$DryRunRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
+        if ($DryRunRaw -is [System.Collections.IList] -and $DryRunRaw -isnot [string]) {
             return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
         }
-        $WhatIf = "$DryRunRaw" -in @('true', 'True', '1')
+        $DryRunText = Get-CIPPGuardedWritePlainString -Value $DryRunRaw
+        if ($DryRunText -notin @('true', 'false', '1', '0', 'True', 'False')) {
+            return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'dryRun must be true or false.' }
+        }
+        $WhatIf = $DryRunText -in @('true', 'True', '1')
     }
 
     $Caller = 'API'
@@ -81,4 +115,24 @@ function Test-CIPPGuardedWriteRequest {
         Reason     = $Reason
         Caller     = $Caller
     }
+}
+
+function Get-CIPPGuardedWritePlainString {
+    <#
+    .SYNOPSIS
+        Stringifies a guarded-write body value without throwing on Newtonsoft tokens.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        $Value
+    )
+
+    if ($null -eq $Value) { return '' }
+    if ($Value.GetType().FullName -eq 'Newtonsoft.Json.Linq.JValue') { $Value = $Value.Value }
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [System.Collections.IList] -and $Value -isnot [string]) {
+        return [string]($Value | Select-Object -First 1)
+    }
+    return [string]$Value
 }

@@ -5318,97 +5318,33 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ActionWhenThresholdReached": {
-                    "type": "string"
-                  },
-                  "allowExternalForwarding": {
-                    "type": "boolean",
-                    "description": "Required confirmation when AutoForwardingMode is On or Automatic, or when notify/BCC recipients are external."
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "Enabled": {
-                    "type": "boolean"
-                  },
-                  "From": {
-                    "type": "string"
-                  },
-                  "FromMemberOf": {
-                    "type": "string"
-                  },
                   "Name": {
                     "type": "string",
+                    "items": null,
                     "minLength": 1,
                     "maxLength": 256,
                     "description": "Policy and rule name. An array holding exactly one non-empty string is also accepted."
                   },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
+                  "From": {
+                    "type": "string",
+                    "description": "Sender addresses the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
                   },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "string"
+                  "SenderDomainIs": {
+                    "type": "string",
+                    "description": "Sender domains the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
                   },
-                  "Priority": {
-                    "description": "Integer of 0 or greater, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
+                  "FromMemberOf": {
+                    "type": "string",
+                    "description": "Sender groups the rule applies to. At least one of From, SenderDomainIs, or FromMemberOf is required."
                   },
-                  "RecipientLimitExternalPerHour": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "RecipientLimitInternalPerHour": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "RecipientLimitPerDay": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
+                  "AutoForwardingMode": {
+                    "type": "string",
+                    "enum": [
+                      "Automatic",
+                      "On",
+                      "Off"
+                    ],
+                    "description": "Hosted outbound spam filter autoforwarding mode."
                   },
                   "selectedTenants": {
                     "type": "array",
@@ -5428,8 +5364,68 @@
                       ]
                     }
                   },
-                  "SenderDomainIs": {
-                    "type": "string"
+                  "allowExternalForwarding": {
+                    "type": "boolean",
+                    "description": "Required confirmation when AutoForwardingMode is On or Automatic, or when notify/BCC recipients are external."
+                  },
+                  "RecipientLimitExternalPerHour": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "RecipientLimitInternalPerHour": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "RecipientLimitPerDay": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "Priority": {
+                    "type": null,
+                    "description": "Integer of 0 or greater, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
                   },
                   "ticketNumber": {
                     "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
@@ -5466,38 +5462,14 @@
                       }
                     ]
                   }
-                }
+                },
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
         },
-        "parameters": [
-          {
-            "name": "allowExternalForwarding",
-            "in": "query",
-            "required": false,
-            "description": "Confirmation for external forwarding. A false value here or in the body denies the confirmation.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false",
-                "1",
-                "0"
-              ]
-            }
-          },
-          {
-            "name": "ticketNumber",
-            "in": "query",
-            "required": false,
-            "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9]{6,8}$"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -5531,7 +5503,34 @@
           }
         ],
         "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
-        "x-cipp-any-tenant": true
+        "x-cipp-any-tenant": true,
+        "parameters": [
+          {
+            "name": "allowExternalForwarding",
+            "in": "query",
+            "required": false,
+            "description": "Confirmation for external forwarding. A false value here or in the body denies the confirmation.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            }
+          },
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{6,8}$"
+            }
+          }
+        ]
       }
     },
     "/api/AddPIMRoleSettingsTemplate": {
@@ -11029,16 +11028,73 @@
         ],
         "description": "Edits a hosted outbound spam filter policy and/or its associated rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ActionWhenThresholdReached": {
-                    "type": "string"
+                  "RecipientLimitExternalPerHour": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "RecipientLimitInternalPerHour": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "RecipientLimitPerDay": {
+                    "type": null,
+                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
+                  },
+                  "Priority": {
+                    "type": null,
+                    "description": "Integer of 0 or greater, as a number or a numeric string.",
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[+-]?[0-9]+$"
+                      }
+                    ]
                   },
                   "allowDefault": {
+                    "type": null,
                     "oneOf": [
                       {
                         "type": "boolean"
@@ -11055,6 +11111,7 @@
                     ]
                   },
                   "allowExternalForwarding": {
+                    "type": null,
                     "oneOf": [
                       {
                         "type": "boolean"
@@ -11069,97 +11126,6 @@
                         ]
                       }
                     ]
-                  },
-                  "AutoForwardingMode": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundAdditionalRecipients": {
-                    "type": "string"
-                  },
-                  "BccSuspiciousOutboundMail": {
-                    "type": "boolean"
-                  },
-                  "Enabled": {
-                    "type": "boolean"
-                  },
-                  "From": {
-                    "type": "string"
-                  },
-                  "FromMemberOf": {
-                    "type": "string"
-                  },
-                  "NotifyOutboundSpam": {
-                    "type": "boolean"
-                  },
-                  "NotifyOutboundSpamRecipients": {
-                    "type": "string"
-                  },
-                  "policyIdentity": {
-                    "type": "string"
-                  },
-                  "Priority": {
-                    "description": "Integer of 0 or greater, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "RecipientLimitExternalPerHour": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "RecipientLimitInternalPerHour": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "RecipientLimitPerDay": {
-                    "description": "Integer from 0 to 10000, as a number or a numeric string.",
-                    "oneOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10000
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[+-]?[0-9]+$"
-                      }
-                    ]
-                  },
-                  "ruleIdentity": {
-                    "type": "string"
-                  },
-                  "SenderDomainIs": {
-                    "type": "string"
-                  },
-                  "tenantFilter": {
-                    "type": "string"
                   },
                   "ticketNumber": {
                     "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
@@ -11197,13 +11163,43 @@
                     ]
                   }
                 },
-                "required": [
-                  "tenantFilter"
-                ]
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
         "parameters": [
           {
             "name": "allowDefault",
@@ -11250,37 +11246,7 @@
               "pattern": "^[0-9]{6,8}$"
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StandardResults"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request - missing required field or invalid input"
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        ]
       }
     },
     "/api/EditPolicy": {
@@ -88229,21 +88195,12 @@
         ],
         "description": "Removes a hosted outbound spam filter rule and policy with Default policy protection, ticket gate, and audit. Removes rule first, then policy.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
-                  "policyIdentity": {
-                    "type": "string"
-                  },
-                  "ruleIdentity": {
-                    "type": "string"
-                  },
-                  "tenantFilter": {
-                    "type": "string"
-                  },
                   "ticketNumber": {
                     "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
                     "oneOf": [
@@ -88280,13 +88237,43 @@
                     ]
                   }
                 },
-                "required": [
-                  "tenantFilter"
-                ]
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
         "parameters": [
           {
             "name": "policyIdentity",
@@ -88317,37 +88304,7 @@
               "pattern": "^[0-9]{6,8}$"
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StandardResults"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request - missing required field or invalid input"
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        ]
       }
     },
     "/api/RemovePIMRoleSettingsTemplate": {
@@ -90395,13 +90352,14 @@
         ],
         "description": "Enables or disables a hosted outbound spam filter rule with Default policy protection, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "properties": {
                   "allowDefault": {
+                    "type": null,
                     "oneOf": [
                       {
                         "type": "boolean"
@@ -90416,15 +90374,6 @@
                         ]
                       }
                     ]
-                  },
-                  "ruleIdentity": {
-                    "type": "string"
-                  },
-                  "state": {
-                    "type": "string"
-                  },
-                  "tenantFilter": {
-                    "type": "string"
                   },
                   "ticketNumber": {
                     "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
@@ -90462,13 +90411,43 @@
                     ]
                   }
                 },
-                "required": [
-                  "tenantFilter"
-                ]
+                "additionalProperties": true,
+                "x-cipp-passthrough": true,
+                "description": "This endpoint forwards the request body onward rather than reading a fixed set of fields. The properties listed here are the ones it is known to read; others may be accepted."
               }
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing required field or invalid input"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing bearer token"
+          },
+          "403": {
+            "description": "Forbidden - caller lacks the required RBAC role"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
         "parameters": [
           {
             "name": "allowDefault",
@@ -90507,37 +90486,7 @@
               "pattern": "^[0-9]{6,8}$"
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StandardResults"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad request - missing required field or invalid input"
-          },
-          "401": {
-            "description": "Unauthorized - invalid or missing bearer token"
-          },
-          "403": {
-            "description": "Forbidden - caller lacks the required RBAC role"
-          },
-          "500": {
-            "description": "Internal server error"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-cipp-role": "Exchange.SpamFilter.ReadWrite"
+        ]
       }
     }
   }
