@@ -1541,6 +1541,51 @@ Describe 'OutboundSpamFilter ticketNumber input' {
         $Modified.Body.tenantFilter | Should -Be 'gated.onmicrosoft.com'
         $Modified.Body.ticketNumber | Should -Be '3279526'
     }
+
+    It 'keeps body <BodyKey> when the query supplies a conflicting dryRun' -ForEach @(
+        @{ BodyKey = 'WhatIf'; BodyValue = $true }
+        @{ BodyKey = 'preview'; BodyValue = $true }
+        @{ BodyKey = 'dryRun'; BodyValue = $true }
+        @{ BodyKey = 'Preview'; BodyValue = $true }
+    ) {
+        $Body = @{ ticketNumber = '3279526' }
+        $Body[$BodyKey] = $BodyValue
+        $Request = @{ Headers = @{}; Query = @{ dryRun = 'false' }; Body = $Body }
+        $Modified = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter 'tenant1.onmicrosoft.com'
+        $Modified.Body.ContainsKey('dryRun') | Should -Be ($BodyKey -eq 'dryRun')
+        if ($BodyKey -ne 'dryRun') {
+            $Modified.Body[$BodyKey] | Should -Be $true
+        }
+        $Gate = & $script:TicketGate -Request $Modified -IsWrite -DefaultDryRun
+        $Gate.Ok | Should -BeTrue
+        $Gate.DryRun | Should -BeTrue
+    }
+
+    It 'copies query dryRun when the body has no dryRun alias' {
+        $Request = @{
+            Headers = @{}
+            Query   = @{ dryRun = 'false' }
+            Body    = @{ ticketNumber = '3279526'; Name = 'TestPolicy' }
+        }
+        $Modified = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter 'tenant1.onmicrosoft.com'
+        $Modified.Body.dryRun | Should -Be 'false'
+        $Gate = & $script:TicketGate -Request $Modified -IsWrite -DefaultDryRun
+        $Gate.Ok | Should -BeTrue
+        $Gate.DryRun | Should -BeFalse
+    }
+
+    It 'does not let query WhatIf replace a body dryRun' {
+        $Request = @{
+            Headers = @{}
+            Query   = @{ WhatIf = 'false' }
+            Body    = @{ ticketNumber = '3279526'; dryRun = $true }
+        }
+        $Modified = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter 'tenant1.onmicrosoft.com'
+        $Modified.Body.dryRun | Should -Be $true
+        $Modified.Body.ContainsKey('WhatIf') | Should -BeFalse
+        $Gate = & $script:TicketGate -Request $Modified -IsWrite -DefaultDryRun
+        $Gate.DryRun | Should -BeTrue
+    }
 }
 
 Describe 'OutboundSpamFilter Name and numeric input' {
@@ -1740,5 +1785,81 @@ Describe 'OutboundSpamFilter confirmation flags' {
         $Result = Invoke-EditOutboundSpamFilter -Request $Request
         $Result.StatusCode | Should -Be 400
         $Result.Body.Results | Should -Be 'allowDefault must be true or false.'
+    }
+
+    It 'accepts a JValue allowDefault on the body' {
+        $Body = [pscustomobject]@{
+            tenantFilter       = 'tenant1.onmicrosoft.com'
+            policyIdentity     = 'Default'
+            AutoForwardingMode = 'Off'
+            dryRun             = $false
+            ticketNumber       = '3279526'
+            allowDefault       = [Newtonsoft.Json.Linq.JObject]::Parse('{"allowDefault":true}').allowDefault
+        }
+        $Body.allowDefault.GetType().Name | Should -Be 'JValue'
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterPolicy' }
+    }
+
+    It 'accepts a JValue allowExternalForwarding on the body' {
+        $script:Policy = @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy'; AutoForwardingMode = 'On' }
+        $Body = [pscustomobject]@{
+            tenantFilter              = 'tenant1.onmicrosoft.com'
+            ruleIdentity              = 'TestRule'
+            From                      = @('user1@domain.com', 'user2@domain.com')
+            dryRun                    = $false
+            ticketNumber              = '3279526'
+            allowExternalForwarding   = [Newtonsoft.Json.Linq.JObject]::Parse('{"allowExternalForwarding":true}').allowExternalForwarding
+        }
+        $Body.allowExternalForwarding.GetType().Name | Should -Be 'JValue'
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{}
+            Body    = $Body
+        }
+        $Result.StatusCode | Should -Be 200
+        Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterRule' }
+    }
+
+    It 'still fails closed when a JValue body flag conflicts with a false query flag' {
+        $Body = [pscustomobject]@{
+            tenantFilter       = 'tenant1.onmicrosoft.com'
+            policyIdentity     = 'Default'
+            AutoForwardingMode = 'Off'
+            dryRun             = $false
+            ticketNumber       = '3279526'
+            allowDefault       = [Newtonsoft.Json.Linq.JObject]::Parse('{"allowDefault":true}').allowDefault
+        }
+        $Result = Invoke-EditOutboundSpamFilter -Request @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{ allowDefault = 'false' }
+            Body    = $Body
+        }
+        $Result.StatusCode | Should -Be 403
+        $Result.Body.Results | Should -Match 'allowDefault'
+        Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'Set-*' }
+    }
+
+    It 'unwraps a JValue confirmation flag to true and false' {
+        $TrueFlag = [Newtonsoft.Json.Linq.JObject]::Parse('{"allowDefault":true}').allowDefault
+        $FalseFlag = [Newtonsoft.Json.Linq.JObject]::Parse('{"allowDefault":false}').allowDefault
+        $TrueFlag.GetType().Name | Should -Be 'JValue'
+        $FalseFlag.GetType().Name | Should -Be 'JValue'
+        Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $null -BodyValue $TrueFlag | Should -BeTrue
+        Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $null -BodyValue $FalseFlag | Should -BeFalse
+        Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue 'false' -BodyValue $TrueFlag | Should -BeFalse
+    }
+
+    It 'rejects a non-scalar JToken confirmation value' {
+        $Resolved = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $null -BodyValue ([Newtonsoft.Json.Linq.JArray]::Parse('[true]'))
+        $Resolved | Should -Be 'invalid'
     }
 }

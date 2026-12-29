@@ -24,6 +24,11 @@ function Resolve-CIPPOutboundSpamFilterConfirmation {
     $Confirmed = $true
     foreach ($Value in @($QueryValue, $BodyValue)) {
         if ($null -eq $Value) { continue }
+        # Craft and Newtonsoft can leave a JValue here when the body is still a JObject.
+        if ($Value.GetType().FullName -eq 'Newtonsoft.Json.Linq.JValue') {
+            $Value = $Value.Value
+            if ($null -eq $Value) { continue }
+        }
         $Supplied = $true
         if ($Value -isnot [string] -and $Value -isnot [valuetype]) {
             return 'invalid'

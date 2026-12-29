@@ -7,7 +7,9 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
         hashtable and fills missing keys from the query string. tenantFilter is always the tenant
         the endpoint resolved, so a body or query value cannot change the gated tenant. ticketNumber
         is read from the body first and the query string second, whatever the key casing, and is
-        stored as a string. Keys in ExcludeKeys are never copied from either source.
+        stored as a string. Keys in ExcludeKeys are never copied from either source. dryRun,
+        WhatIf, and preview are one alias group: if the body supplies any of them, none of them
+        are copied from the query string.
     #>
     [CmdletBinding()]
     param(
@@ -21,9 +23,15 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
     )
 
     $Excluded = @('tenantFilter') + @($ExcludeKeys)
+    # The gate reads dryRun, then WhatIf, then preview. Treat them as one alias group so a
+    # body WhatIf/preview cannot be overridden by a query dryRun (or the reverse).
+    $DryRunAliases = @('dryRun', 'WhatIf', 'preview', 'Preview')
     $Body = @{ tenantFilter = $TenantFilter }
+    $BodyHasDryRunAlias = $false
 
-    foreach ($Source in @($Request.Body, $Request.Query)) {
+    $Sources = @($Request.Body, $Request.Query)
+    for ($SourceIndex = 0; $SourceIndex -lt $Sources.Count; $SourceIndex++) {
+        $Source = $Sources[$SourceIndex]
         if ($null -eq $Source -or $Source -is [string] -or $Source -is [valuetype]) { continue }
 
         $InputObject = $Source
@@ -38,8 +46,10 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
             foreach ($Property in $InputObject.PSObject.Properties) { $Values[$Property.Name] = $Property.Value }
         }
 
+        $SkipDryRunAliases = $SourceIndex -gt 0 -and $BodyHasDryRunAlias
         foreach ($Key in $Values.Keys) {
             if ($Key -in $Excluded) { continue }
+            if ($SkipDryRunAliases -and ($Key -in $DryRunAliases)) { continue }
             if ($Body.ContainsKey($Key)) {
                 # Only an absent or blank ticket falls back to the query string.
                 $Existing = $Body[$Key]
@@ -47,6 +57,17 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
                 if (-not $BlankTicket) { continue }
             }
             $Body[$Key] = $Values[$Key]
+        }
+
+        if ($SourceIndex -eq 0) {
+            foreach ($Alias in $DryRunAliases) {
+                if (-not $Body.ContainsKey($Alias)) { continue }
+                $AliasValue = $Body[$Alias]
+                if ($null -ne $AliasValue -and "$AliasValue" -ne '') {
+                    $BodyHasDryRunAlias = $true
+                    break
+                }
+            }
         }
     }
 
