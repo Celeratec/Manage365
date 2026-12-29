@@ -155,6 +155,13 @@ Describe 'Guarded write envelope' {
         $Result.Message | Should -Be 'dryRun must be true or false.'
     }
 
+    It 'rejects a PSCustomObject dryRun array starting with an empty string' {
+        $Body = '{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","dryRun":["",true]}' | ConvertFrom-Json
+        $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
+    }
+
     It 'rejects a JArray dryRun with 400' {
         $Body = [Newtonsoft.Json.Linq.JObject]::Parse('{"tenantFilter":"contoso.onmicrosoft.com","ticketNumber":"3275215","DryRun":["",true]}')
         $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
@@ -477,6 +484,49 @@ Describe 'ExecGraphWrite endpoint integration' {
         }
         Mock -CommandName Add-CIPPGuardedWriteAudit -MockWith { 'audit-123' }
         Mock -CommandName Write-LogMessage -MockWith { }
+    }
+
+    Context 'with the real gate' {
+        BeforeAll {
+            . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Test-CIPPGuardedWriteRequest.ps1')
+            $script:RealGate = ${function:Test-CIPPGuardedWriteRequest}
+        }
+        BeforeEach {
+            $script:CIPPGuardedWriteHits = [System.Collections.Generic.List[object]]::new()
+            Mock -CommandName Test-CIPPGuardedWriteRequest -MockWith {
+                & $script:RealGate -Request $Request -IsWrite:$IsWrite -DefaultDryRun:$DefaultDryRun
+            }
+            $script:GraphBody = [System.Collections.Generic.Dictionary[string, object]]::new()
+            $script:GraphBody['tenantFilter'] = 'contoso.onmicrosoft.com'
+            $script:GraphBody['ticketNumber'] = '3282531'
+            $script:GraphBody['Method'] = 'PATCH'
+            $script:GraphBody['Path'] = 'policies/authorizationPolicy'
+            $script:GraphBody['ApiVersion'] = 'v1.0'
+            $script:GraphBody['Body'] = @{ allowedToUseSSPR = $false }
+            $script:GraphRequest = @{ Body = $script:GraphBody; Headers = @{}; Params = @{ CIPPEndpoint = 'ExecGraphWrite' } }
+        }
+
+        It 'does not write when a case-sensitive body sets DryRun' {
+            $script:GraphBody['DryRun'] = $true
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 200
+            $Result.Body.Status | Should -Be 'DryRun'
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 0 -Exactly
+        }
+
+        It 'does not write when dryRun is an array starting with an empty string' {
+            $script:GraphBody['dryRun'] = @('', $true)
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 400
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 0 -Exactly
+        }
+
+        It 'writes when the body sets dryRun to false' {
+            $script:GraphBody['dryRun'] = $false
+            $Result = Invoke-ExecGraphWrite -Request $script:GraphRequest -TriggerMetadata @{}
+            $Result.StatusCode | Should -Be 200
+            Should -Invoke -CommandName New-GraphPOSTRequest -Times 1 -Exactly
+        }
     }
 
     It 'dryRun true on PATCH policies/authorizationPolicy calls GET only with delegated auth, no PATCH' {
