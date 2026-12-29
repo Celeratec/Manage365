@@ -5,36 +5,132 @@
         "schema": {
           "properties": {
             "RecipientLimitExternalPerHour": {
-              "type": "integer",
-              "description": "Accepts an integer or a numeric string."
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?\\d+$"
+                }
+              ]
             },
             "RecipientLimitInternalPerHour": {
-              "type": "integer",
-              "description": "Accepts an integer or a numeric string."
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?\\d+$"
+                }
+              ]
             },
             "RecipientLimitPerDay": {
-              "type": "integer",
-              "description": "Accepts an integer or a numeric string."
+              "type": null,
+              "description": "Integer from 0 to 10000, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?\\d+$"
+                }
+              ]
             },
             "Priority": {
-              "type": "integer",
-              "description": "Accepts an integer or a numeric string."
-            },
-            "ticketNumber": {
-              "type": "string",
-              "description": "Freshdesk ticket number: 6 to 8 digits. Integer values and TicketNumber casing are also accepted."
-            },
-            "reason": {
-              "type": "string"
-            },
-            "dryRun": {
-              "type": "boolean"
+              "type": null,
+              "description": "Integer of 0 or greater, as a number or a numeric string.",
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[+-]?\\d+$"
+                }
+              ]
             },
             "allowDefault": {
-              "type": "boolean"
+              "type": null,
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
             },
             "allowExternalForwarding": {
-              "type": "boolean"
+              "type": null,
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
+            },
+            "ticketNumber": {
+              "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{6,8}$"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 100000,
+                  "maximum": 99999999
+                }
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "Reason for the change."
+            },
+            "dryRun": {
+              "description": "Defaults to true. Send false to apply the change.",
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false",
+                    "1",
+                    "0"
+                  ]
+                }
+              ]
             }
           }
         }
@@ -43,12 +139,48 @@
   },
   "parameters": [
     {
-      "name": "ticketNumber",
+      "name": "allowDefault",
       "in": "query",
       "required": false,
       "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "allowExternalForwarding",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "policyIdentity",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "name": "ruleIdentity",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string"
+      }
+    },
+    {
+      "$ref": "#/components/parameters/tenantFilter"
+    },
+    {
+      "name": "ticketNumber",
+      "in": "query",
+      "required": false,
+      "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
+      "schema": {
         "type": "string",
-        "description": "Freshdesk ticket number: 6 to 8 digits. Used when omitted from the body."
+        "pattern": "^\\d{6,8}$"
       }
     }
   ]

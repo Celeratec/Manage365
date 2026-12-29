@@ -1,46 +1,3 @@
-function ConvertTo-CIPPOutboundSpamFilterInt {
-    <#
-    .SYNOPSIS
-        Parses an integer from int or numeric string for outbound spam filter limits.
-    #>
-    [CmdletBinding()]
-    param($Value)
-
-    if ($null -eq $Value -or "$Value" -eq '') {
-        return [pscustomobject]@{ Ok = $true; Value = $null }
-    }
-
-    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [int64]) {
-        return [pscustomobject]@{ Ok = $true; Value = [int]$Value }
-    }
-
-    $Parsed = 0
-    if ([int]::TryParse("$Value".Trim(), [ref]$Parsed)) {
-        return [pscustomobject]@{ Ok = $true; Value = $Parsed }
-    }
-
-    return [pscustomobject]@{ Ok = $false; Value = $null }
-}
-
-function ConvertTo-CIPPOutboundSpamFilterName {
-    <#
-    .SYNOPSIS
-        Accepts Name as a string or a single-element array.
-    #>
-    [CmdletBinding()]
-    param($Name)
-
-    if ($null -eq $Name) { return $null }
-
-    if ($Name -is [System.Collections.IList] -and $Name -isnot [string] -and $Name -isnot [System.Collections.IDictionary]) {
-        $Items = @($Name | Where-Object { $null -ne $_ -and "$($_)" -ne '' })
-        if ($Items.Count -eq 0) { return '' }
-        return [string]$Items[0]
-    }
-
-    return [string]$Name
-}
-
 function Test-CIPPOutboundSpamFilterInput {
     <#
     .SYNOPSIS
@@ -85,8 +42,17 @@ function Test-CIPPOutboundSpamFilterInput {
         [string[]]$AcceptedDomains
     )
     
-    $Name = ConvertTo-CIPPOutboundSpamFilterName -Name $Name
-    if ($null -ne $Name) {
+    if ($Name -is [System.Collections.IList]) {
+        if ($Name.Count -ne 1) {
+            return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
+        }
+        $Name = $Name[0]
+    }
+    if ($null -ne $Name -and $Name -isnot [string]) {
+        return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
+    }
+
+    if ($Name) {
         if ($Name.Length -eq 0 -or $Name.Length -gt 256) {
             return [pscustomobject]@{ Ok = $false; Message = 'Name must be 1 to 256 characters.' }
         }
@@ -110,43 +76,29 @@ function Test-CIPPOutboundSpamFilterInput {
         }
     }
     
-    if ($null -ne $RecipientLimitExternalPerHour -and "$RecipientLimitExternalPerHour" -ne '') {
-        $ParsedExternal = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitExternalPerHour
-        if (-not $ParsedExternal.Ok) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be an integer.' }
-        }
-        if ($ParsedExternal.Value -lt 0 -or $ParsedExternal.Value -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitExternalPerHour must be between 0 and 10000.' }
-        }
+    $NumericFields = [ordered]@{
+        RecipientLimitExternalPerHour = $RecipientLimitExternalPerHour
+        RecipientLimitInternalPerHour = $RecipientLimitInternalPerHour
+        RecipientLimitPerDay          = $RecipientLimitPerDay
+        Priority                      = $Priority
     }
-    
-    if ($null -ne $RecipientLimitInternalPerHour -and "$RecipientLimitInternalPerHour" -ne '') {
-        $ParsedInternal = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitInternalPerHour
-        if (-not $ParsedInternal.Ok) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be an integer.' }
+    foreach ($Field in $NumericFields.Keys) {
+        $Value = $NumericFields[$Field]
+        if ($null -eq $Value) { continue }
+
+        # JSON numbers arrive as Int64; numeric strings are accepted too.
+        $Parsed = 0
+        $IsInteger = ($Value -is [int] -or $Value -is [long] -or $Value -is [string]) -and
+            "$Value" -match '^[+-]?\d+$' -and [int]::TryParse("$Value", [ref]$Parsed)
+        if (-not $IsInteger) {
+            return [pscustomobject]@{ Ok = $false; Message = "$Field must be an integer." }
         }
-        if ($ParsedInternal.Value -lt 0 -or $ParsedInternal.Value -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitInternalPerHour must be between 0 and 10000.' }
-        }
-    }
-    
-    if ($null -ne $RecipientLimitPerDay -and "$RecipientLimitPerDay" -ne '') {
-        $ParsedDay = ConvertTo-CIPPOutboundSpamFilterInt -Value $RecipientLimitPerDay
-        if (-not $ParsedDay.Ok) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be an integer.' }
-        }
-        if ($ParsedDay.Value -lt 0 -or $ParsedDay.Value -gt 10000) {
-            return [pscustomobject]@{ Ok = $false; Message = 'RecipientLimitPerDay must be between 0 and 10000.' }
-        }
-    }
-    
-    if ($null -ne $Priority -and "$Priority" -ne '') {
-        $ParsedPriority = ConvertTo-CIPPOutboundSpamFilterInt -Value $Priority
-        if (-not $ParsedPriority.Ok) {
-            return [pscustomobject]@{ Ok = $false; Message = 'Priority must be an integer.' }
-        }
-        if ($ParsedPriority.Value -lt 0) {
-            return [pscustomobject]@{ Ok = $false; Message = 'Priority must be 0 or greater.' }
+        if ($Field -eq 'Priority') {
+            if ($Parsed -lt 0) {
+                return [pscustomobject]@{ Ok = $false; Message = 'Priority must be 0 or greater.' }
+            }
+        } elseif ($Parsed -lt 0 -or $Parsed -gt 10000) {
+            return [pscustomobject]@{ Ok = $false; Message = "$Field must be between 0 and 10000." }
         }
     }
     
@@ -215,5 +167,5 @@ function Test-CIPPOutboundSpamFilterInput {
         }
     }
     
-    return [pscustomobject]@{ Ok = $true; Name = $Name }
+    return [pscustomobject]@{ Ok = $true }
 }

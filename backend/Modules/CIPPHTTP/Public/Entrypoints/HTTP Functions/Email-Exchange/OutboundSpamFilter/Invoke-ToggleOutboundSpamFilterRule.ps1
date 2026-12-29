@@ -11,20 +11,9 @@ Function Invoke-ToggleOutboundSpamFilterRule {
     param($Request, $TriggerMetadata)
 
     $APIName = $Request.Params.CIPPEndpoint
-    # Query wins over Body for tenant/identity/state (same as `Query ?? Body`); body
-    # tenantFilter must not become the gated tenant while Exchange uses the query tenant.
-    $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($TenantFilter)) {
-        $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -BodyOnly
-    }
-    $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($RuleIdentity)) {
-        $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -BodyOnly
-    }
-    $State = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('state', 'State') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($State)) {
-        $State = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('state', 'State') -BodyOnly
-    }
+    $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
+    $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
+    $State = $Request.Query.state ?? $Request.Body.state
 
     if (-not (Test-CIPPGuardedTenantWritesEnabled)) {
         return [HttpResponseContext]@{
@@ -33,9 +22,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         }
     }
 
-    # tenantFilter is resolved once above; a body value must not replace it, or the gate
-    # would authorise one tenant while the Exchange calls run against another.
-    $ModifiedRequest = New-CIPPGuardedWriteModifiedRequest -Request $Request -TenantFilter ([string]$TenantFilter) -ExcludeBodyKeys @('tenantFilter')
+    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {
@@ -60,7 +47,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         })
     }
 
-    $AllowDefaultRaw = $ModifiedRequest.Body.allowDefault
+    $AllowDefaultRaw = $Request.Query.allowDefault ?? $Request.Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

@@ -11,20 +11,9 @@ Function Invoke-RemoveOutboundSpamFilter {
     param($Request, $TriggerMetadata)
 
     $APIName = $Request.Params.CIPPEndpoint
-    # Query wins over Body for tenant/identity (same as `Query ?? Body`); body tenantFilter
-    # must not become the gated tenant while Exchange still uses the query tenant.
-    $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($TenantFilter)) {
-        $TenantFilter = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('tenantFilter', 'TenantFilter') -BodyOnly
-    }
-    $PolicyIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('policyIdentity', 'PolicyIdentity') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($PolicyIdentity)) {
-        $PolicyIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('policyIdentity', 'PolicyIdentity') -BodyOnly
-    }
-    $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -QueryOnly
-    if ([string]::IsNullOrWhiteSpace($RuleIdentity)) {
-        $RuleIdentity = Get-CIPPGuardedWriteRequestValue -Request $Request -Name @('ruleIdentity', 'RuleIdentity') -BodyOnly
-    }
+    $TenantFilter = $Request.Query.tenantFilter ?? $Request.Body.tenantFilter
+    $PolicyIdentity = $Request.Query.policyIdentity ?? $Request.Body.policyIdentity
+    $RuleIdentity = $Request.Query.ruleIdentity ?? $Request.Body.ruleIdentity
 
     if (-not (Test-CIPPGuardedTenantWritesEnabled)) {
         return [HttpResponseContext]@{
@@ -33,9 +22,7 @@ Function Invoke-RemoveOutboundSpamFilter {
         }
     }
 
-    # tenantFilter is resolved once above; a body value must not replace it, or the gate
-    # would authorise one tenant while the Exchange calls run against another.
-    $ModifiedRequest = New-CIPPGuardedWriteModifiedRequest -Request $Request -TenantFilter ([string]$TenantFilter) -ExcludeBodyKeys @('tenantFilter')
+    $ModifiedRequest = New-CIPPOutboundSpamFilterGuardedRequest -Request $Request -TenantFilter $TenantFilter
 
     $Gate = Test-CIPPGuardedWriteRequest -Request $ModifiedRequest -IsWrite -DefaultDryRun
     if (-not $Gate.Ok) {

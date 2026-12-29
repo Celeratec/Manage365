@@ -1,7 +1,7 @@
 BeforeAll {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
     $Guarded = Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite'
-    foreach ($Name in @('Get-CIPPGuardedWriteRequestValue', 'New-CIPPGuardedWriteModifiedRequest', 'Test-CIPPGuardedWriteRequest', 'Get-CIPPGraphWritePlan', 'Get-CIPPExoAllowlistedCmdletPlan', 'Test-CIPPTeamsAppPackage', 'ConvertTo-CIPPGuardedWriteRedacted', 'Protect-CIPPAuthMethod', 'Merge-CIPPCAPolicyUpdate', 'Test-CIPPCAPolicyRemoval')) {
+    foreach ($Name in @('Test-CIPPGuardedWriteRequest', 'Get-CIPPGraphWritePlan', 'Get-CIPPExoAllowlistedCmdletPlan', 'Test-CIPPTeamsAppPackage', 'ConvertTo-CIPPGuardedWriteRedacted', 'Protect-CIPPAuthMethod', 'Merge-CIPPCAPolicyUpdate', 'Test-CIPPCAPolicyRemoval')) {
         $Path = Join-Path $Guarded "$Name.ps1"
         if (-not (Test-Path $Path)) {
             $Path = Join-Path $RepoRoot "Modules/CIPPCore/Public/ConditionalAccess/$Name.ps1"
@@ -21,36 +21,6 @@ Describe 'Guarded write envelope' {
         $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
         $Result.Ok | Should -BeFalse
         $Result.StatusCode | Should -Be 400
-    }
-
-    It 'accepts ticketNumber as a string, integer, TicketNumber casing, and query fallback' {
-        foreach ($Body in @(
-                @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3279526' }
-                @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = 3279526 }
-                @{ tenantFilter = 'contoso.onmicrosoft.com'; TicketNumber = '3279526' }
-            )) {
-            $Result = Test-CIPPGuardedWriteRequest -Request @{ Body = $Body; Headers = @{} } -IsWrite
-            $Result.Ok | Should -BeTrue
-            $Result.Ticket | Should -Be '3279526'
-        }
-
-        $FromQuery = Test-CIPPGuardedWriteRequest -Request @{
-            Body    = @{ tenantFilter = 'contoso.onmicrosoft.com' }
-            Query   = @{ ticketNumber = '3279526' }
-            Headers = @{}
-        } -IsWrite
-        $FromQuery.Ok | Should -BeTrue
-        $FromQuery.Ticket | Should -Be '3279526'
-    }
-
-    It 'rejects a non-digit ticket with StatusCode 400' {
-        $Result = Test-CIPPGuardedWriteRequest -Request @{
-            Body    = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = 'ABC123' }
-            Headers = @{}
-        } -IsWrite
-        $Result.Ok | Should -BeFalse
-        $Result.StatusCode | Should -Be 400
-        $Result.Message | Should -Match 'ticketNumber must be 6 to 8 digits'
     }
 
     It 'accepts a 6 to 8 digit ticket and treats the string false as WhatIf off' {
@@ -97,6 +67,28 @@ Describe 'Guarded write envelope' {
 
         $Explicit = Test-CIPPGuardedWriteRequest -Request @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; dryRun = $false; reason = 'run' }; Headers = @{} } -IsWrite -DefaultDryRun
         $Explicit.DryRun | Should -BeFalse
+    }
+
+    It 'ignores <Key> in the query string' -ForEach @(
+        @{ Key = 'dryRun' }
+        @{ Key = 'WhatIf' }
+        @{ Key = 'preview' }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215' }; Query = @{ $Key = 'false' }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
+        $Result.Ok | Should -BeTrue
+        $Result.DryRun | Should -BeTrue
+    }
+
+    It 'rejects <Case> dryRun with 400' -ForEach @(
+        @{ Case = 'whitespace'; Value = '   ' }
+        @{ Case = 'multi-element array'; Value = @($false, $true) }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = '3275215'; dryRun = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite -DefaultDryRun
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'dryRun must be true or false.'
     }
 
     It 'returns 429 after 10 writes for the same tenant in a minute' {
