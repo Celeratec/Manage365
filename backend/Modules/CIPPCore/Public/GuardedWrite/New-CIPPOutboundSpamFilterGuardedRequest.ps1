@@ -51,11 +51,10 @@ function New-CIPPOutboundSpamFilterGuardedRequest {
     }
 
     $Ticket = $Body['ticketNumber']
-    if ($Ticket -is [System.Collections.IList] -and $Ticket.Count -eq 1) { $Ticket = $Ticket[0] }
     if ($Ticket -is [string] -or $Ticket -is [int] -or $Ticket -is [long]) {
         $Body['ticketNumber'] = [string]$Ticket
     } else {
-        # Anything else (multi-value arrays, objects, booleans, fractions) fails the gate.
+        # Anything else (arrays, objects, booleans, fractions) fails the gate.
         $Body['ticketNumber'] = $null
     }
 

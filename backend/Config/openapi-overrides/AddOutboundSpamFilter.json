@@ -9,7 +9,7 @@
               "items": null,
               "minLength": 1,
               "maxLength": 256,
-              "description": "Policy and rule name. A single-element string array is also accepted."
+              "description": "Policy and rule name. An array holding exactly one non-empty string is also accepted."
             },
             "selectedTenants": {
               "type": "array",
@@ -44,7 +44,7 @@
                 },
                 {
                   "type": "string",
-                  "pattern": "^[+-]?\\d+$"
+                  "pattern": "^[+-]?[0-9]+$"
                 }
               ]
             },
@@ -59,7 +59,7 @@
                 },
                 {
                   "type": "string",
-                  "pattern": "^[+-]?\\d+$"
+                  "pattern": "^[+-]?[0-9]+$"
                 }
               ]
             },
@@ -74,7 +74,7 @@
                 },
                 {
                   "type": "string",
-                  "pattern": "^[+-]?\\d+$"
+                  "pattern": "^[+-]?[0-9]+$"
                 }
               ]
             },
@@ -88,7 +88,7 @@
                 },
                 {
                   "type": "string",
-                  "pattern": "^[+-]?\\d+$"
+                  "pattern": "^[+-]?[0-9]+$"
                 }
               ]
             },
@@ -97,7 +97,7 @@
               "oneOf": [
                 {
                   "type": "string",
-                  "pattern": "^\\d{6,8}$"
+                  "pattern": "^[0-9]{6,8}$"
                 },
                 {
                   "type": "integer",
@@ -134,13 +134,23 @@
   },
   "parameters": [
     {
+      "name": "allowExternalForwarding",
+      "in": "query",
+      "required": false,
+      "description": "Confirmation for external forwarding. A false value here or in the body denies the confirmation.",
+      "schema": {
+        "type": "string",
+        "enum": ["true", "false", "1", "0"]
+      }
+    },
+    {
       "name": "ticketNumber",
       "in": "query",
       "required": false,
       "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
       "schema": {
         "type": "string",
-        "pattern": "^\\d{6,8}$"
+        "pattern": "^[0-9]{6,8}$"
       }
     }
   ]

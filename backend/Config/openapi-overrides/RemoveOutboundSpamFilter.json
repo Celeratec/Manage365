@@ -9,7 +9,7 @@
               "oneOf": [
                 {
                   "type": "string",
-                  "pattern": "^\\d{6,8}$"
+                  "pattern": "^[0-9]{6,8}$"
                 },
                 {
                   "type": "integer",
@@ -71,7 +71,7 @@
       "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
       "schema": {
         "type": "string",
-        "pattern": "^\\d{6,8}$"
+        "pattern": "^[0-9]{6,8}$"
       }
     }
   ]

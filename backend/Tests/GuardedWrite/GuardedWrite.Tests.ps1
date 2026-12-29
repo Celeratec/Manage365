@@ -69,6 +69,18 @@ Describe 'Guarded write envelope' {
         $Explicit.DryRun | Should -BeFalse
     }
 
+    It 'rejects a <Case> ticket with 400' -ForEach @(
+        @{ Case = 'single-element array'; Value = @('3275215') }
+        @{ Case = 'multi-element array'; Value = @('3275215', '3275216') }
+        @{ Case = 'non-ASCII digit'; Value = '٣٢٧٥٢١٥' }
+    ) {
+        $Request = @{ Body = @{ tenantFilter = 'contoso.onmicrosoft.com'; ticketNumber = $Value }; Headers = @{} }
+        $Result = Test-CIPPGuardedWriteRequest -Request $Request -IsWrite
+        $Result.Ok | Should -BeFalse
+        $Result.StatusCode | Should -Be 400
+        $Result.Message | Should -Be 'ticketNumber must be 6 to 8 digits.'
+    }
+
     It 'ignores <Key> in the query string' -ForEach @(
         @{ Key = 'dryRun' }
         @{ Key = 'WhatIf' }

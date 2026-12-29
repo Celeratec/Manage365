@@ -63,7 +63,7 @@ Function Invoke-EditOutboundSpamFilter {
     $ResolvedPolicyIdentity = $null
     $ResolvedRuleIdentity = $null
 
-    $AllowDefaultRaw = $Request.Query.allowDefault ?? $Request.Body.allowDefault
+    $AllowDefaultRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowDefault -BodyValue $Request.Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
@@ -201,7 +201,7 @@ Function Invoke-EditOutboundSpamFilter {
                             }
                             
                             if ($ScopeWidened) {
-                                $AllowScopeWideningRaw = $Request.Query.allowExternalForwarding ?? $Request.Body.allowExternalForwarding
+                                $AllowScopeWideningRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowExternalForwarding -BodyValue $Request.Body.allowExternalForwarding
                                 $AllowScopeWidening = $false
                                 if ($null -ne $AllowScopeWideningRaw -and "$AllowScopeWideningRaw" -ne '') {
                                     if ("$AllowScopeWideningRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

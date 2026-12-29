@@ -47,7 +47,7 @@ Function Invoke-ToggleOutboundSpamFilterRule {
         })
     }
 
-    $AllowDefaultRaw = $Request.Query.allowDefault ?? $Request.Body.allowDefault
+    $AllowDefaultRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowDefault -BodyValue $Request.Body.allowDefault
     $AllowDefault = $false
     if ($null -ne $AllowDefaultRaw -and "$AllowDefaultRaw" -ne '') {
         if ("$AllowDefaultRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {

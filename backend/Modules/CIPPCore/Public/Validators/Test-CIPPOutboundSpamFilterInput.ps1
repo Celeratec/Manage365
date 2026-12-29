@@ -43,12 +43,12 @@ function Test-CIPPOutboundSpamFilterInput {
     )
     
     if ($Name -is [System.Collections.IList]) {
-        if ($Name.Count -ne 1) {
+        if ($Name.Count -ne 1 -or $Name[0] -isnot [string] -or [string]::IsNullOrWhiteSpace($Name[0])) {
             return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
         }
         $Name = $Name[0]
     }
-    if ($null -ne $Name -and $Name -isnot [string]) {
+    if ($null -ne $Name -and ($Name -isnot [string] -or ($Name.Length -gt 0 -and [string]::IsNullOrWhiteSpace($Name)))) {
         return [pscustomobject]@{ Ok = $false; Message = 'Name must be a single string.' }
     }
 
@@ -89,7 +89,7 @@ function Test-CIPPOutboundSpamFilterInput {
         # JSON numbers arrive as Int64; numeric strings are accepted too.
         $Parsed = 0
         $IsInteger = ($Value -is [int] -or $Value -is [long] -or $Value -is [string]) -and
-            "$Value" -match '^[+-]?\d+$' -and [int]::TryParse("$Value", [ref]$Parsed)
+            "$Value" -match '^[+-]?[0-9]+$' -and [int]::TryParse("$Value", [ref]$Parsed)
         if (-not $IsInteger) {
             return [pscustomobject]@{ Ok = $false; Message = "$Field must be an integer." }
         }

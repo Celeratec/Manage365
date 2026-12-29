@@ -5312,7 +5312,7 @@
         ],
         "description": "Creates a hosted outbound spam filter policy and its associated rule with comprehensive validation, cleanup, ticket gate, and audit.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -5320,6 +5320,10 @@
                 "properties": {
                   "ActionWhenThresholdReached": {
                     "type": "string"
+                  },
+                  "allowExternalForwarding": {
+                    "type": "boolean",
+                    "description": "Required confirmation when AutoForwardingMode is On or Automatic, or when notify/BCC recipients are external."
                   },
                   "AutoForwardingMode": {
                     "type": "string"
@@ -5343,7 +5347,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 256,
-                    "description": "Policy and rule name. A single-element string array is also accepted."
+                    "description": "Policy and rule name. An array holding exactly one non-empty string is also accepted."
                   },
                   "NotifyOutboundSpam": {
                     "type": "boolean"
@@ -5360,7 +5364,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -5374,7 +5378,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -5388,7 +5392,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -5402,7 +5406,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -5427,16 +5431,12 @@
                   "SenderDomainIs": {
                     "type": "string"
                   },
-                  "allowExternalForwarding": {
-                    "type": "boolean",
-                    "description": "Required confirmation when AutoForwardingMode is On or Automatic, or when notify/BCC recipients are external."
-                  },
                   "ticketNumber": {
                     "description": "Ticket number of 6 to 8 digits, as a string or an integer. The key is case-insensitive. Required here or in the query string.",
                     "oneOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d{6,8}$"
+                        "pattern": "^[0-9]{6,8}$"
                       },
                       {
                         "type": "integer",
@@ -5466,14 +5466,38 @@
                       }
                     ]
                   }
-                },
-                "required": [
-                  "Name"
-                ]
+                }
               }
             }
           }
         },
+        "parameters": [
+          {
+            "name": "allowExternalForwarding",
+            "in": "query",
+            "required": false,
+            "description": "Confirmation for external forwarding. A false value here or in the body denies the confirmation.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0"
+              ]
+            }
+          },
+          {
+            "name": "ticketNumber",
+            "in": "query",
+            "required": false,
+            "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{6,8}$"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -5507,19 +5531,7 @@
           }
         ],
         "x-cipp-role": "Exchange.SpamFilter.ReadWrite",
-        "x-cipp-any-tenant": true,
-        "parameters": [
-          {
-            "name": "ticketNumber",
-            "in": "query",
-            "required": false,
-            "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
-            "schema": {
-              "type": "string",
-              "pattern": "^\\d{6,8}$"
-            }
-          }
-        ]
+        "x-cipp-any-tenant": true
       }
     },
     "/api/AddPIMRoleSettingsTemplate": {
@@ -11094,7 +11106,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -11108,7 +11120,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -11122,7 +11134,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -11136,7 +11148,7 @@
                       },
                       {
                         "type": "string",
-                        "pattern": "^[+-]?\\d+$"
+                        "pattern": "^[+-]?[0-9]+$"
                       }
                     ]
                   },
@@ -11154,7 +11166,7 @@
                     "oneOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d{6,8}$"
+                        "pattern": "^[0-9]{6,8}$"
                       },
                       {
                         "type": "integer",
@@ -11235,7 +11247,7 @@
             "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
             "schema": {
               "type": "string",
-              "pattern": "^\\d{6,8}$"
+              "pattern": "^[0-9]{6,8}$"
             }
           }
         ],
@@ -88237,7 +88249,7 @@
                     "oneOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d{6,8}$"
+                        "pattern": "^[0-9]{6,8}$"
                       },
                       {
                         "type": "integer",
@@ -88302,7 +88314,7 @@
             "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
             "schema": {
               "type": "string",
-              "pattern": "^\\d{6,8}$"
+              "pattern": "^[0-9]{6,8}$"
             }
           }
         ],
@@ -90419,7 +90431,7 @@
                     "oneOf": [
                       {
                         "type": "string",
-                        "pattern": "^\\d{6,8}$"
+                        "pattern": "^[0-9]{6,8}$"
                       },
                       {
                         "type": "integer",
@@ -90492,7 +90504,7 @@
             "description": "Ticket number of 6 to 8 digits. Used when the body does not supply ticketNumber.",
             "schema": {
               "type": "string",
-              "pattern": "^\\d{6,8}$"
+              "pattern": "^[0-9]{6,8}$"
             }
           }
         ],

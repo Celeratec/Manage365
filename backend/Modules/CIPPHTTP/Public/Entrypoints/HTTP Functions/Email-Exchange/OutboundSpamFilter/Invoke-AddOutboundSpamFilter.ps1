@@ -30,9 +30,7 @@ Function Invoke-AddOutboundSpamFilter {
     }
 
     $PolicyName = $Request.Body.Name
-    if ($PolicyName -is [System.Collections.IList] -and $PolicyName.Count -eq 1) { $PolicyName = $PolicyName[0] }
-
-    if (-not $PolicyName) {
+    if ($null -eq $PolicyName -or ($PolicyName -is [string] -and [string]::IsNullOrWhiteSpace($PolicyName))) {
         return ([HttpResponseContext]@{
             StatusCode = [HttpStatusCode]::BadRequest
             Body       = @{Results = 'Name is required' }
@@ -54,6 +52,7 @@ Function Invoke-AddOutboundSpamFilter {
             Body       = @{Results = $ValidationResult.Message }
         })
     }
+    if ($PolicyName -is [System.Collections.IList]) { $PolicyName = $PolicyName[0] }
 
     if ($Request.Body.AutoForwardingMode -and $Request.Body.AutoForwardingMode -notin @('Automatic', 'On', 'Off')) {
         return ([HttpResponseContext]@{
@@ -136,7 +135,7 @@ Function Invoke-AddOutboundSpamFilter {
             }
 
             $AllowExternalForwarding = $false
-            $AllowExternalForwardingRaw = $ModifiedRequest.Body.allowExternalForwarding
+            $AllowExternalForwardingRaw = Resolve-CIPPOutboundSpamFilterConfirmation -QueryValue $Request.Query.allowExternalForwarding -BodyValue $Request.Body.allowExternalForwarding
             if ($null -ne $AllowExternalForwardingRaw -and "$AllowExternalForwardingRaw" -ne '') {
                 if ("$AllowExternalForwardingRaw" -notin @('true', 'false', '1', '0', 'True', 'False')) {
                     $AuditId = Add-CIPPGuardedWriteAudit -Endpoint $APIName -Tenant $Gate.Tenant -Ticket $Gate.Ticket -Caller $Gate.Caller -Request $ModifiedRequest.Body -DryRun $Gate.WhatIf -Result 'allowExternalForwarding must be true or false.'

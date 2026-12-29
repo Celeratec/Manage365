@@ -25,6 +25,7 @@ Describe 'OutboundSpamFilter helpers across the CIPPCore module boundary' {
 
         $Called | Should -Contain 'New-CIPPOutboundSpamFilterGuardedRequest'
         $Called | Should -Contain 'Test-CIPPOutboundSpamFilterInput'
+        $Called | Should -Contain 'Resolve-CIPPOutboundSpamFilterConfirmation'
         $Exported = (Get-Module CIPPCore).ExportedFunctions
         foreach ($Name in $Called) {
             $Exported.ContainsKey($Name) | Should -BeTrue -Because "$Name is called from CIPPHTTP"

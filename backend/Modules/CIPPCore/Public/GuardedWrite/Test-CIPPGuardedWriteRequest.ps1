@@ -19,16 +19,17 @@ function Test-CIPPGuardedWriteRequest {
     )
 
     $Tenant = [string]($Request.Body.tenantFilter | Select-Object -First 1)
-    $Ticket = [string]($Request.Body.ticketNumber | Select-Object -First 1)
-    if ([string]::IsNullOrWhiteSpace($Ticket)) {
-        $Ticket = [string]($Request.Body.TicketNumber | Select-Object -First 1)
+    $TicketRaw = $Request.Body.ticketNumber
+    if ($null -eq $TicketRaw -or ($TicketRaw -is [string] -and [string]::IsNullOrWhiteSpace($TicketRaw))) {
+        $TicketRaw = $Request.Body.TicketNumber
     }
+    $Ticket = if ($TicketRaw -is [System.Collections.IList]) { '' } else { [string]$TicketRaw }
     $Reason = [string]$Request.Body.reason
     if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = [string]$Request.Body.Reason }
     if ([string]::IsNullOrWhiteSpace($Tenant)) {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'tenantFilter is required.' }
     }
-    if ($Ticket -notmatch '^\d{6,8}$') {
+    if ($Ticket -notmatch '^[0-9]{6,8}$') {
         return [pscustomobject]@{ Ok = $false; StatusCode = 400; Message = 'ticketNumber must be 6 to 8 digits.' }
     }
 

@@ -28,6 +28,7 @@ BeforeAll {
     function Test-CIPPOutboundSpamFilterInput { param($Identity, $RecipientLimitExternalPerHour, $RecipientLimitInternalPerHour, $RecipientLimitPerDay, $Priority, $From, $SenderDomainIs, $FromMemberOf) }
     
     . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/New-CIPPOutboundSpamFilterGuardedRequest.ps1')
+    . (Join-Path $RepoRoot 'Modules/CIPPCore/Public/GuardedWrite/Resolve-CIPPOutboundSpamFilterConfirmation.ps1')
     . (Join-Path $ValidatorPath 'Test-CIPPOutboundSpamFilterInput.ps1')
     $script:RealOutboundSpamFilterInput = ${function:Test-CIPPOutboundSpamFilterInput}
     . (Join-Path $ModulePath 'Invoke-ListOutboundSpamFilter.ps1')
@@ -1462,6 +1463,8 @@ Describe 'OutboundSpamFilter ticketNumber input' {
         @{ Case = 'zero'; Value = 0 }
         @{ Case = 'false'; Value = $false }
         @{ Case = 'empty array'; Value = @() }
+        @{ Case = 'single-element array'; Value = @('3279526') }
+        @{ Case = 'non-ASCII digit'; Value = '٣٢٧٩٥٢٦' }
         @{ Case = 'empty object'; Value = @{} }
     ) {
         $Request = @{
@@ -1576,6 +1579,20 @@ Describe 'OutboundSpamFilter Name and numeric input' {
         $Result.Body.Results | Should -Match 'Name must be a single string'
     }
 
+    It 'rejects a Name array holding <Case>' -ForEach @(
+        @{ Case = 'an empty string'; NameJson = '[""]' }
+        @{ Case = 'whitespace'; NameJson = '["   "]' }
+        @{ Case = 'null'; NameJson = '[null]' }
+        @{ Case = 'nothing'; NameJson = '[]' }
+        @{ Case = 'an empty string and a name'; NameJson = '["","TestPolicy"]' }
+    ) {
+        $Body = "{`"Name`":$NameJson,`"From`":`"user@domain.com`",`"selectedTenants`":[{`"value`":`"tenant1.onmicrosoft.com`"}]}" | ConvertFrom-Json
+        $Result = Invoke-AddOutboundSpamFilter -Request @{ Params = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }; Headers = @{}; Query = @{}; Body = $Body }
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Be 'Name must be a single string.'
+        Should -Invoke New-ExoRequest -Times 0
+    }
+
     It 'edits a policy with a numeric string limit' {
         $Body = '{"tenantFilter":"tenant1.onmicrosoft.com","policyIdentity":"TestPolicy","RecipientLimitExternalPerHour":"400","dryRun":false}' | ConvertFrom-Json
         $Result = Invoke-EditOutboundSpamFilter -Request @{ Params = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }; Headers = @{}; Query = @{}; Body = $Body }
@@ -1595,6 +1612,13 @@ Describe 'OutboundSpamFilter Name and numeric input' {
                 $Params = @{ $Field = $Value }
                 (& $script:RealOutboundSpamFilterInput @Params).Ok | Should -BeTrue
             }
+        }
+
+        It 'rejects a single-element array' {
+            $Params = @{ $Field = @(400) }
+            $Result = & $script:RealOutboundSpamFilterInput @Params
+            $Result.Ok | Should -BeFalse
+            $Result.Message | Should -Be "$Field must be an integer."
         }
 
         It 'rejects non-integer values' {
@@ -1617,5 +1641,104 @@ Describe 'OutboundSpamFilter Name and numeric input' {
     It 'still enforces the limit range' {
         (& $script:RealOutboundSpamFilterInput -RecipientLimitExternalPerHour '10001').Message | Should -Match 'between 0 and 10000'
         (& $script:RealOutboundSpamFilterInput -Priority '-1').Message | Should -Match 'Priority must be 0 or greater'
+    }
+}
+
+Describe 'OutboundSpamFilter confirmation flags' {
+    BeforeEach {
+        Mock Write-LogMessage { }
+        Mock Get-CippException { param($Exception) @{ NormalizedError = $Exception.Message } }
+        Mock Test-CippAccess { 'AllTenants' }
+        Mock Get-CippBulkStatusCode { param($Total, $Failed) if ($Failed -eq 0) { 200 } else { 500 } }
+        Mock Add-CIPPGuardedWriteAudit { 'audit-id-123' }
+        $script:Policy = @{ Identity = 'Default'; IsDefault = $true; Name = 'Default'; AutoForwardingMode = 'Off' }
+        Mock New-ExoRequest {
+            param($tenantid, $cmdlet, $cmdParams)
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterPolicy') { return $script:Policy }
+            if ($cmdlet -eq 'Get-HostedOutboundSpamFilterRule') { return @{ Identity = 'TestRule'; HostedOutboundSpamFilterPolicy = $script:Policy.Identity; From = @('user1@domain.com') } }
+        }
+    }
+
+    Context 'query <QueryValue> and body <BodyValue>' -ForEach @(
+        @{ QueryValue = 'false'; BodyValue = $true; Expected = 403 }
+        @{ QueryValue = 'true'; BodyValue = $false; Expected = 403 }
+        @{ QueryValue = ''; BodyValue = $true; Expected = 403 }
+        @{ QueryValue = 'true'; BodyValue = $true; Expected = 200 }
+    ) {
+        It 'Edit on the Default policy returns <Expected>' {
+            $Request = @{
+                Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+                Headers = @{}
+                Query   = @{ allowDefault = $QueryValue }
+                Body    = @{ tenantFilter = 'tenant1.onmicrosoft.com'; policyIdentity = 'Default'; AutoForwardingMode = 'Off'; allowDefault = $BodyValue; dryRun = $false }
+            }
+            $Result = Invoke-EditOutboundSpamFilter -Request $Request
+            $Result.StatusCode | Should -Be $Expected
+            if ($Expected -eq 403) {
+                $Result.Body.Results | Should -Match 'allowDefault'
+                Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'Set-*' }
+            }
+        }
+
+        It 'Toggle disable on a Default rule returns <Expected>' {
+            $Request = @{
+                Params  = @{ CIPPEndpoint = 'ToggleOutboundSpamFilterRule' }
+                Headers = @{}
+                Query   = @{ allowDefault = $QueryValue }
+                Body    = @{ tenantFilter = 'tenant1.onmicrosoft.com'; ruleIdentity = 'TestRule'; state = 'disable'; allowDefault = $BodyValue; dryRun = $false }
+            }
+            $Result = Invoke-ToggleOutboundSpamFilterRule -Request $Request
+            $Result.StatusCode | Should -Be $Expected
+            if ($Expected -eq 403) {
+                $Result.Body.Results | Should -Match 'allowDefault'
+                Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'Disable-*' }
+            }
+        }
+
+        It 'scope-widening Edit returns <Expected>' {
+            $script:Policy = @{ Identity = 'TestPolicy'; IsDefault = $false; Name = 'TestPolicy'; AutoForwardingMode = 'On' }
+            $Request = @{
+                Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+                Headers = @{}
+                Query   = @{ allowExternalForwarding = $QueryValue }
+                Body    = @{ tenantFilter = 'tenant1.onmicrosoft.com'; ruleIdentity = 'TestRule'; From = @('user1@domain.com', 'user2@domain.com'); allowExternalForwarding = $BodyValue; dryRun = $false }
+            }
+            $Result = Invoke-EditOutboundSpamFilter -Request $Request
+            $Result.StatusCode | Should -Be $Expected
+            if ($Expected -eq 403) {
+                $Result.Body.Results | Should -Match 'Widening rule scope'
+                Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'Set-*' }
+            } else {
+                Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter { $cmdlet -eq 'Set-HostedOutboundSpamFilterRule' }
+            }
+        }
+
+        It 'Add with external forwarding follows the same rule' {
+            $Request = @{
+                Params  = @{ CIPPEndpoint = 'AddOutboundSpamFilter' }
+                Headers = @{}
+                Query   = @{ allowExternalForwarding = $QueryValue }
+                Body    = @{ Name = 'TestPolicy'; From = 'user@domain.com'; selectedTenants = @(@{ value = 'tenant1.onmicrosoft.com' }); AutoForwardingMode = 'On'; allowExternalForwarding = $BodyValue; dryRun = $false }
+            }
+            $Result = Invoke-AddOutboundSpamFilter -Request $Request
+            if ($Expected -eq 403) {
+                ($Result.Body.Results -join ' ') | Should -Match 'Explicit confirmation required via allowExternalForwarding'
+                Should -Invoke New-ExoRequest -Times 0 -Exactly -ParameterFilter { $cmdlet -like 'New-*' }
+            } else {
+                Should -Invoke New-ExoRequest -Times 1 -Exactly -ParameterFilter { $cmdlet -eq 'New-HostedOutboundSpamFilterPolicy' }
+            }
+        }
+    }
+
+    It 'rejects an invalid flag on the body even when the query value is valid' {
+        $Request = @{
+            Params  = @{ CIPPEndpoint = 'EditOutboundSpamFilter' }
+            Headers = @{}
+            Query   = @{ allowDefault = 'true' }
+            Body    = @{ tenantFilter = 'tenant1.onmicrosoft.com'; policyIdentity = 'Default'; AutoForwardingMode = 'Off'; allowDefault = 'maybe' }
+        }
+        $Result = Invoke-EditOutboundSpamFilter -Request $Request
+        $Result.StatusCode | Should -Be 400
+        $Result.Body.Results | Should -Be 'allowDefault must be true or false.'
     }
 }
